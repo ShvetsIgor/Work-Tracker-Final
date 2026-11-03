@@ -5,12 +5,11 @@ import { Button, Card, Input, FullScreenLoader } from '@/components/ui';
 
 const SettingsScreen = lazy(() => import('@/components/SettingsScreen'));
 
-const AccountScreen = ({ initialSection = 'profile' }) => {
+const AccountScreen = ({ activeSection = 'profile', onSectionChange }) => {
   const { t, user, updateProfile, settings } = useApp();
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [activeSection, setActiveSection] = useState(initialSection);
 
   useEffect(() => {
     if (!user) return;
@@ -62,7 +61,7 @@ const AccountScreen = ({ initialSection = 'profile' }) => {
           <div className="grid gap-2">
             <button
               type="button"
-              onClick={() => setActiveSection('profile')}
+              onClick={() => onSectionChange('profile')}
               className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left transition-all ${
                 isProfileSection
                   ? 'theme-text-primary'
@@ -89,7 +88,7 @@ const AccountScreen = ({ initialSection = 'profile' }) => {
 
             <button
               type="button"
-              onClick={() => setActiveSection('settings')}
+              onClick={() => onSectionChange('settings')}
               className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left transition-all ${
                 !isProfileSection
                   ? 'theme-text-primary'

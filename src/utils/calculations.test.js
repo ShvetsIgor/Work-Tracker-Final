@@ -5,8 +5,11 @@ import {
   calculateNetTipsCard,
   calculateShiftBaseEarnings,
   calculateShiftNetIncome,
+  calculateShiftNetTipsCard,
   calculateStatistics,
   calculateTotalExpenses,
+  createPaySettings,
+  getShiftPaySettings,
   validateShift
 } from './calculations';
 import { defaultSettings } from '@/config/defaults';
@@ -14,6 +17,45 @@ import { defaultSettings } from '@/config/defaults';
 const createSettings = (overrides = {}) => ({
   ...defaultSettings,
   ...overrides
+});
+
+describe('shift payment settings', () => {
+  it('copies only payment rules and fills missing values from defaults', () => {
+    const paySettings = createPaySettings({ hourlyRate: 0, unpaidLunch: true, language: 'en' });
+
+    expect(paySettings).toEqual({
+      workType: defaultSettings.workType,
+      hourlyRate: 0,
+      enableOvertime: defaultSettings.enableOvertime,
+      fridayOvertime: defaultSettings.fridayOvertime,
+      unpaidLunch: true,
+      lunchDuration: defaultSettings.lunchDuration,
+      tipsCardPercent: defaultSettings.tipsCardPercent
+    });
+    expect(createPaySettings()).toEqual(createPaySettings(defaultSettings));
+  });
+
+  it('keeps legacy rates, including zero, without changing current settings', () => {
+    const settings = createSettings({ hourlyRate: 50, tipsCardPercent: 15 });
+
+    expect(getShiftPaySettings({ hourlyRate: 30 }, settings)).toEqual({
+      ...createPaySettings(settings),
+      hourlyRate: 30
+    });
+    expect(getShiftPaySettings({ hourlyRate: 0 }, settings).hourlyRate).toBe(0);
+    expect(settings.hourlyRate).toBe(50);
+  });
+
+  it('prefers saved rules over a legacy rate and fills partial snapshots from current settings', () => {
+    const settings = createSettings({ hourlyRate: 50, tipsCardPercent: 15 });
+    const shift = { hourlyRate: 30, paySettings: { hourlyRate: 0, workType: 'pieceWork' } };
+
+    expect(getShiftPaySettings(shift, settings)).toEqual({
+      ...createPaySettings(settings),
+      workType: 'pieceWork',
+      hourlyRate: 0
+    });
+  });
 });
 
 describe('calculateEarnings', () => {
@@ -53,6 +95,20 @@ describe('tips and shift income helpers', () => {
     expect(calculateNetTipsCard(100, 35)).toBe(65);
   });
 
+  it('clamps deductions to keep card tips between zero and their gross amount', () => {
+    expect(calculateNetTipsCard(100, -20)).toBe(100);
+    expect(calculateNetTipsCard(100, 120)).toBe(0);
+    expect(calculateNetTipsCard(100, 'invalid')).toBe(100);
+    expect(calculateNetTipsCard(100, undefined)).toBe(100);
+  });
+
+  it('uses the saved deduction, including zero, for card tips', () => {
+    const settings = createSettings({ tipsCardPercent: 90 });
+
+    expect(calculateShiftNetTipsCard({ tipsCard: 100, paySettings: { tipsCardPercent: 20 } }, settings)).toBe(80);
+    expect(calculateShiftNetTipsCard({ tipsCard: 100, paySettings: { tipsCardPercent: 0 } }, settings)).toBe(100);
+  });
+
   it('uses earnedAmount as base earnings for piece-work shifts', () => {
     const settings = createSettings({ workType: 'pieceWork' });
     const shift = { totalMinutes: 300, earnedAmount: 540 };
@@ -76,9 +132,132 @@ describe('tips and shift income helpers', () => {
 
     expect(calculateShiftNetIncome(shift, settings)).toBe(620);
   });
+
+  it('preserves saved hourly earnings when current work type and payment rules change', () => {
+    const shift = {
+      date: '2026-03-13',
+      totalMinutes: 8 * 60,
+      tipsCard: 100,
+      paySettings: createPaySettings(createSettings({
+        workType: 'hourly',
+        hourlyRate: 30,
+        enableOvertime: false,
+        fridayOvertime: false,
+        unpaidLunch: false,
+        tipsCardPercent: 20
+      }))
+    };
+    const changedSettings = createSettings({
+      workType: 'pieceWork',
+      hourlyRate: 100,
+      enableOvertime: true,
+      fridayOvertime: true,
+      unpaidLunch: true,
+      lunchDuration: 60,
+      tipsCardPercent: 90
+    });
+
+    expect(calculateShiftBaseEarnings(shift, changedSettings)).toBe(240);
+    expect(calculateShiftNetIncome(shift, changedSettings)).toBe(320);
+  });
+
+  it('retains saved overtime and unpaid lunch rules after they are disabled in settings', () => {
+    const shift = {
+      date: '2026-03-13',
+      totalMinutes: 8 * 60,
+      paySettings: createPaySettings(createSettings({
+        hourlyRate: 20,
+        enableOvertime: true,
+        fridayOvertime: true,
+        unpaidLunch: true,
+        lunchDuration: 60
+      }))
+    };
+    const changedSettings = createSettings({
+      hourlyRate: 100,
+      enableOvertime: false,
+      fridayOvertime: false,
+      unpaidLunch: false,
+      lunchDuration: 0
+    });
+
+    // Seven paid hours on Friday: 4*20 + 2*25 + 1*30.
+    expect(calculateShiftBaseEarnings(shift, changedSettings)).toBe(160);
+  });
+
+  it('preserves piece-work earnings after switching current settings to hourly pay', () => {
+    const shift = {
+      totalMinutes: 300,
+      earnedAmount: 540,
+      paySettings: createPaySettings(createSettings({ workType: 'pieceWork' }))
+    };
+
+    expect(calculateShiftBaseEarnings(shift, createSettings({ hourlyRate: 100 }))).toBe(540);
+  });
+
+  it('preserves a zero saved or legacy hourly rate', () => {
+    const settings = createSettings({ hourlyRate: 40, enableOvertime: false });
+
+    expect(calculateShiftBaseEarnings({ totalMinutes: 480, hourlyRate: 0 }, settings)).toBe(0);
+    expect(calculateShiftBaseEarnings({ totalMinutes: 480, hourlyRate: 30, paySettings: { hourlyRate: 0 } }, settings)).toBe(0);
+  });
+
+  it('uses current rules and any legacy rate when a shift has no payment snapshot', () => {
+    const shift = { totalMinutes: 480, hourlyRate: 20, tipsCard: 100 };
+    const settings = createSettings({
+      hourlyRate: 50,
+      enableOvertime: false,
+      unpaidLunch: true,
+      lunchDuration: 30,
+      tipsCardPercent: 10
+    });
+
+    expect(calculateShiftBaseEarnings(shift, settings)).toBe(150);
+    expect(calculateShiftNetIncome(shift, settings)).toBe(240);
+  });
 });
 
 describe('calculateStatistics', () => {
+  it('aggregates mixed saved payment types and deductions independently of current settings', () => {
+    const shifts = [
+      {
+        date: '2026-03-10',
+        totalMinutes: 480,
+        tipsCash: 10,
+        tipsCard: 100,
+        bonus: 5,
+        expenses: [{ type: 'fuel', amount: 20 }],
+        paySettings: createPaySettings(createSettings({
+          hourlyRate: 30,
+          enableOvertime: false,
+          tipsCardPercent: 20
+        }))
+      },
+      {
+        date: '2026-03-11',
+        totalMinutes: 240,
+        earnedAmount: 300,
+        ordersCount: 12,
+        tipsCard: 100,
+        expenses: [],
+        paySettings: createPaySettings(createSettings({
+          workType: 'pieceWork',
+          tipsCardPercent: 0
+        }))
+      }
+    ];
+    const currentSettings = createSettings({ hourlyRate: 100, tipsCardPercent: 90 });
+    const stats = calculateStatistics(shifts, currentSettings);
+
+    expect(stats.totalEarnings).toBe(540);
+    expect(stats.totalTipsCardGross).toBe(200);
+    expect(stats.totalTipsCard).toBe(180);
+    expect(stats.totalOrders).toBe(12);
+    expect(stats.netIncome).toBe(715);
+    expect(stats.netIncome).toBe(shifts.reduce((sum, shift) => sum + calculateShiftNetIncome(shift, currentSettings), 0));
+    expect(calculateStatistics(shifts, { ...currentSettings, workType: 'pieceWork' })).toEqual(stats);
+  });
+
   it('aggregates piece-work statistics correctly', () => {
     const settings = createSettings({
       workType: 'pieceWork',

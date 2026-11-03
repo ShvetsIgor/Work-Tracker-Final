@@ -6,7 +6,8 @@ import { useApp } from '@/context/AppContext';
 import { Button, Card, EmptyState } from '@/components/ui';
 import Modal from '@/components/ui/Modal';
 import { formatDate, isToday, isYesterday } from '@/utils/dateUtils';
-import { calculateShiftBaseEarnings, calculateNetTipsCard, calculateTotalExpenses, calculateShiftNetIncome, calculateStatistics } from '@/utils/calculations';
+import { getShiftMonths } from '@/utils/shiftMonths';
+import { calculateShiftBaseEarnings, calculateShiftNetTipsCard, getShiftPaySettings, calculateTotalExpenses, calculateShiftNetIncome, calculateStatistics } from '@/utils/calculations';
 import { formatCurrency, formatTime } from '@/utils/formatters';
 
 const ShiftModal = lazy(() => import('@/components/ShiftModal'));
@@ -48,12 +49,10 @@ const groupShiftsByWeek = (shifts, language = 'ru') => {
 
 // Compact shift row
 const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = false }) => {
-  const baseEarnings = calculateShiftBaseEarnings(shift, settings);
   const isDark = settings.theme !== 'light';
-  const isHourly = settings.workType !== 'pieceWork';
-  const netTipsCard = calculateNetTipsCard(shift.tipsCard, settings.tipsCardPercent);
+  const netTipsCard = calculateShiftNetTipsCard(shift, settings);
   const totalExpenses = calculateTotalExpenses(shift.expenses);
-  const grossEarnings = baseEarnings + (shift.tipsCash || 0) + netTipsCard + (shift.bonus || 0);
+  const netIncome = calculateShiftNetIncome(shift, settings);
   const shiftDate = parseShiftDate(shift.date);
   const dayNumber = shiftDate.getDate();
   const dayOfWeek = format(shiftDate, 'EEEEEE', {
@@ -107,8 +106,8 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
               </span>
             )}
           </div>
-          <div className="col-start-4 row-start-1 text-right text-sm font-bold tabular-nums theme-text-primary">
-            {formatCurrency(grossEarnings, settings.currency)}
+          <div title={t.netIncome} className="col-start-4 row-start-1 text-right text-sm font-bold tabular-nums theme-text-primary">
+            {formatCurrency(netIncome, settings.currency)}
           </div>
 
           <div className="col-start-1 row-start-2 text-[11px] theme-text-muted">
@@ -158,8 +157,8 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
           </div>
         </div>
         <div className="flex items-center gap-2.5">
-          <div className={`text-sm font-bold ${isHourly ? 'theme-income-text' : 'theme-info-text'}`}>
-            {formatCurrency(baseEarnings, settings.currency)}
+          <div title={t.netIncome} className="text-sm font-bold theme-income-text">
+            {formatCurrency(netIncome, settings.currency)}
           </div>
           {isExpanded ? (
             <ChevronUp className="h-4.5 w-4.5 theme-text-muted" />
@@ -175,10 +174,10 @@ ShiftRow.displayName = 'ShiftRow';
 
 // Expanded shift details
 const ShiftDetails = ({ shift, onEdit, onDelete, settings, t }) => {
-  const { enabledFields } = settings;
-  const isHourly = settings.workType !== 'pieceWork';
+  const paySettings = getShiftPaySettings(shift, settings);
+  const isHourly = paySettings.workType !== 'pieceWork';
   const baseEarnings = calculateShiftBaseEarnings(shift, settings);
-  const netTipsCard = calculateNetTipsCard(shift.tipsCard, settings.tipsCardPercent);
+  const netTipsCard = calculateShiftNetTipsCard(shift, settings);
   const cardTipsDeduction = Math.max(0, (shift.tipsCard || 0) - netTipsCard);
   const totalExpenses = calculateTotalExpenses(shift.expenses);
   const netIncome = calculateShiftNetIncome(shift, settings);
@@ -206,19 +205,19 @@ const ShiftDetails = ({ shift, onEdit, onDelete, settings, t }) => {
     }
   }
   
-  if (enabledFields.mileage && shift.mileage > 0) {
+  if (shift.mileage > 0) {
     stats.push({ icon: Car, label: t.mileage, value: `${shift.mileage} ${t.km}`, color: 'theme-text-primary' });
   }
-  if (enabledFields.tipsCash && shift.tipsCash > 0) {
+  if (shift.tipsCash > 0) {
     stats.push({ icon: Banknote, label: t.tipsCash, value: formatCurrency(shift.tipsCash, settings.currency), color: 'theme-income-soft-text' });
   }
-  if (enabledFields.tipsCard && shift.tipsCard > 0) {
+  if (shift.tipsCard > 0) {
     stats.push({ icon: CreditCard, label: t.tipsCard, value: formatCurrency(netTipsCard, settings.currency), color: 'theme-info-text' });
   }
-  if (enabledFields.expenses && totalExpenses > 0) {
+  if (totalExpenses > 0) {
     stats.push({ icon: Receipt, label: t.expenses, value: `-${formatCurrency(totalExpenses, settings.currency)}`, color: 'theme-danger-text' });
   }
-  if (enabledFields.bonus && shift.bonus > 0) {
+  if (shift.bonus > 0) {
     stats.push({ icon: Gift, label: t.bonus, value: formatCurrency(shift.bonus, settings.currency), color: 'theme-warm-text' });
   }
 
@@ -230,7 +229,7 @@ const ShiftDetails = ({ shift, onEdit, onDelete, settings, t }) => {
     }
   ];
 
-  if (enabledFields.tipsCash && shift.tipsCash > 0) {
+  if (shift.tipsCash > 0) {
     breakdown.push({
       label: t.tipsCash,
       value: shift.tipsCash,
@@ -238,18 +237,18 @@ const ShiftDetails = ({ shift, onEdit, onDelete, settings, t }) => {
     });
   }
 
-  if (enabledFields.tipsCard && shift.tipsCard > 0) {
+  if (shift.tipsCard > 0) {
     breakdown.push({
       label: t.tipsCard,
       value: netTipsCard,
       tone: 'positive',
-      meta: settings.tipsCardPercent > 0
+      meta: paySettings.tipsCardPercent > 0
         ? `${formatCurrency(shift.tipsCard, settings.currency)} - ${formatCurrency(cardTipsDeduction, settings.currency)} ${t.deduction?.toLowerCase?.() || 'deduction'}`
         : null
     });
   }
 
-  if (enabledFields.bonus && shift.bonus > 0) {
+  if (shift.bonus > 0) {
     breakdown.push({
       label: t.bonus,
       value: shift.bonus,
@@ -257,7 +256,7 @@ const ShiftDetails = ({ shift, onEdit, onDelete, settings, t }) => {
     });
   }
 
-  if (enabledFields.expenses && totalExpenses > 0) {
+  if (totalExpenses > 0) {
     breakdown.push({
       label: t.expenses,
       value: totalExpenses,
@@ -351,6 +350,7 @@ const ShiftsScreen = () => {
   const [expandedId, setExpandedId] = useState(null);
   const [shiftToDelete, setShiftToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState(false);
   const [monthsOpen, setMonthsOpen] = useState(false);
   const [selectedMonthKey, setSelectedMonthKey] = useState(() => {
     const now = new Date();
@@ -363,6 +363,7 @@ const ShiftsScreen = () => {
   };
   
   const handleDeleteRequest = (shift) => {
+    setDeleteError(false);
     setShiftToDelete(shift);
   };
 
@@ -370,12 +371,14 @@ const ShiftsScreen = () => {
     if (!shiftToDelete) return;
 
     setDeleting(true);
+    setDeleteError(false);
     try {
       await deleteShift(shiftToDelete.id);
       setExpandedId(null);
       setShiftToDelete(null);
     } catch (error) {
       console.error('Error deleting shift:', error);
+      setDeleteError(true);
     } finally {
       setDeleting(false);
     }
@@ -395,19 +398,12 @@ const ShiftsScreen = () => {
     `${currentMonthDate.getFullYear()}-${String(currentMonthDate.getMonth() + 1).padStart(2, '0')}`
   ), [currentMonthDate]);
 
-  const monthOptions = useMemo(() => {
-    const year = currentMonthDate.getFullYear();
-    const currentMonthIndex = currentMonthDate.getMonth();
-
-    return Array.from({ length: currentMonthIndex + 1 }, (_, offset) => {
-      const monthIndex = currentMonthIndex - offset;
-      const monthDate = new Date(year, monthIndex, 1);
-      return {
-        value: `${year}-${String(monthIndex + 1).padStart(2, '0')}`,
-        label: formatDate(monthDate, settings.language, 'LLLL yyyy')
-      };
-    });
-  }, [currentMonthDate, settings.language]);
+  const monthOptions = useMemo(() => (
+    getShiftMonths(shifts, currentMonthDate).map(({ value, date }) => ({
+      value,
+      label: formatDate(date, settings.language, 'LLLL yyyy')
+    }))
+  ), [shifts, currentMonthDate, settings.language]);
 
   const visibleMonthDate = useMemo(() => {
     const [year, month] = selectedMonthKey.split('-').map(Number);
@@ -424,7 +420,7 @@ const ShiftsScreen = () => {
 
     return shifts
       .filter((shift) => {
-        const shiftDate = new Date(shift.date);
+        const shiftDate = parseShiftDate(shift.date);
         return shiftDate.getFullYear() === visibleYear && shiftDate.getMonth() === visibleMonth;
       })
       .sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -480,8 +476,9 @@ const ShiftsScreen = () => {
             </button>
           </div>
 
-          <div className="mt-3 text-[32px] font-bold leading-none tabular-nums theme-text-primary">
-            {formatCurrency(visibleStats.totalEarnings, settings.currency)}
+          <div className="mt-3 text-[11px] theme-text-muted">{t.netIncome}</div>
+          <div className="mt-1 text-[32px] font-bold leading-none tabular-nums theme-text-primary">
+            {formatCurrency(visibleStats.netIncome, settings.currency)}
           </div>
 
           <div className="mt-2 flex items-center gap-3 text-xs theme-text-muted">
@@ -505,7 +502,7 @@ const ShiftsScreen = () => {
           </div>
 
           {monthsOpen && (
-            <div className={`absolute left-3 right-3 top-[calc(100%+4px)] space-y-1 rounded-2xl border p-2 shadow-[0_18px_40px_rgba(0,0,0,0.28)] animate-fade-in ${
+            <div className={`absolute left-3 right-3 top-[calc(100%+4px)] max-h-80 overflow-y-auto space-y-1 rounded-2xl border p-2 shadow-[0_18px_40px_rgba(0,0,0,0.28)] animate-fade-in ${
               isDark
                 ? 'border-white/[0.08] bg-slate-800'
                 : 'border-slate-200 bg-white'
@@ -556,7 +553,7 @@ const ShiftsScreen = () => {
             )}
           </button>
           {monthsOpen && (
-            <div className="absolute left-4 right-4 top-[calc(100%-0.25rem)] space-y-2 rounded-2xl border p-2.5 shadow-[0_18px_40px_rgba(0,0,0,0.28)] animate-fade-in theme-border theme-surface-strong">
+            <div className="absolute left-4 right-4 top-[calc(100%-0.25rem)] max-h-80 overflow-y-auto space-y-2 rounded-2xl border p-2.5 shadow-[0_18px_40px_rgba(0,0,0,0.28)] animate-fade-in theme-border theme-surface-strong">
               {monthOptions.map((option) => {
                 const isActive = selectedMonthKey === option.value;
 
@@ -604,10 +601,10 @@ const ShiftsScreen = () => {
               </Card>
               <Card className="p-3.5">
                 <div className="mb-1 theme-text-muted text-[11px] uppercase tracking-[0.14em]">
-                  {settings.workType !== 'pieceWork' ? t.totalEarnings : t.earnedAmount}
+                  {t.netIncome}
                 </div>
                 <div className="theme-income-text text-xl font-bold">
-                  {formatCurrency(visibleStats.totalEarnings, settings.currency)}
+                  {formatCurrency(visibleStats.netIncome, settings.currency)}
                 </div>
               </Card>
             </div>
@@ -633,9 +630,7 @@ const ShiftsScreen = () => {
               <div className="space-y-4 lg:hidden">
                 {weekGroups.map((group) => {
                   const weekTotal = group.shifts.reduce((sum, shift) => (
-                    sum
-                    + calculateShiftNetIncome(shift, settings)
-                    + calculateTotalExpenses(shift.expenses)
+                    sum + calculateShiftNetIncome(shift, settings)
                   ), 0);
                   const weekMinutes = group.shifts.reduce(
                     (sum, shift) => sum + (shift.totalMinutes || 0),
@@ -644,11 +639,12 @@ const ShiftsScreen = () => {
 
                   return (
                     <div key={group.weekStart.toISOString()}>
-                      <div className="mb-1.5 flex items-baseline justify-between px-1">
+                      <div className="mb-1.5 flex items-end justify-between gap-3 px-1">
                         <div className="text-[13px] font-semibold theme-text-secondary">
                           {weekLabels[settings.language] || weekLabels.ru} {group.label}
                         </div>
-                        <div className="text-[11px] theme-text-muted">
+                        <div className="shrink-0 text-right text-[11px] theme-text-muted">
+                          <div className="mb-0.5 text-[10px]">{t.netIncome}</div>
                           <span className="font-medium tabular-nums theme-text-secondary">
                             {formatTime(weekMinutes)}
                           </span>
@@ -788,6 +784,7 @@ const ShiftsScreen = () => {
               </p>
             )}
           </div>
+          {deleteError && <p role="alert" className="theme-danger-text text-center text-sm">{t.errorDeleteShift}</p>}
         </div>
       </Modal>
     </div>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { ChevronDown, Loader2, MapPin } from 'lucide-react';
 
 // Button Component
@@ -71,6 +71,8 @@ export const Input = ({
   ...props
 }) => {
   // Prevent scroll wheel from changing number input values
+  const generatedId = useId();
+  const inputId = props.id || generatedId;
   const handleWheel = (e) => {
     if (props.type === 'number') {
       e.target.blur();
@@ -83,7 +85,7 @@ export const Input = ({
   return (
     <div className={containerClassName}>
       {label && (
-        <label className="block theme-text-muted text-sm mb-2">{label}</label>
+        <label htmlFor={inputId} className="block theme-text-muted text-sm mb-2">{label}</label>
       )}
       <div className="relative">
         {error && floatingError && (
@@ -100,6 +102,8 @@ export const Input = ({
           </div>
         )}
         <input
+          id={inputId}
+          aria-invalid={Boolean(error)}
           className={`
             w-full theme-bg-input rounded-lg 
             px-4 py-3 theme-text-primary
@@ -129,13 +133,16 @@ export const Select = ({
   containerClassName = '',
   ...props
 }) => {
+  const generatedId = useId();
+  const selectId = props.id || generatedId;
   return (
     <div className={containerClassName}>
       {label && (
-        <label className="block theme-text-muted text-sm mb-2">{label}</label>
+        <label htmlFor={selectId} className="block theme-text-muted text-sm mb-2">{label}</label>
       )}
       <div className="relative">
         <select
+          id={selectId}
           className={`
             w-full appearance-none theme-bg-input rounded-lg 
             px-4 py-3 pr-11 theme-text-primary
@@ -179,6 +186,7 @@ export const Toggle = ({ checked, onChange, label, description, disabled = false
       <button
         type="button"
         role="switch"
+        aria-label={label}
         aria-checked={checked}
         disabled={disabled}
         onClick={() => !disabled && onChange(!checked)}

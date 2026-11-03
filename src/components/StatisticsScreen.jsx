@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
   Clock, DollarSign, Banknote, CreditCard, Car, Receipt, Gift, 
   TrendingUp, Calendar, BarChart3, Package, ChevronDown, ChevronUp, List, Settings,
@@ -7,8 +7,17 @@ import {
 import { useApp } from '@/context/AppContext';
 import { Card, EmptyState } from '@/components/ui';
 import { getDateRange, isDateInRange, formatDate } from '@/utils/dateUtils';
-import { calculateStatistics, calculateShiftBaseEarnings } from '@/utils/calculations';
+import { calculateStatistics, calculateShiftBaseEarnings, calculateShiftNetIncome, calculateShiftNetTipsCard, getShiftPaySettings, calculateTotalExpenses } from '@/utils/calculations';
 import { formatCurrency, formatTime, formatTimeLabeled } from '@/utils/formatters';
+
+// Disabling an input field must not hide values recorded on older shifts.
+const getEnabledFieldsForShifts = (shifts, configuredFields = {}) => ({
+  tipsCash: configuredFields.tipsCash !== false || shifts.some(shift => shift.tipsCash > 0),
+  tipsCard: configuredFields.tipsCard !== false || shifts.some(shift => shift.tipsCard > 0),
+  mileage: configuredFields.mileage !== false || shifts.some(shift => shift.mileage > 0),
+  bonus: configuredFields.bonus !== false || shifts.some(shift => shift.bonus > 0),
+  expenses: configuredFields.expenses !== false || shifts.some(shift => calculateTotalExpenses(shift.expenses) > 0)
+});
 
 const StatCard = ({ icon: Icon, label, value, color = 'theme-text-primary', subValue }) => (
   <Card className="h-full p-3">
@@ -93,41 +102,46 @@ const MobileMiniStat = ({
   </div>
 );
 
-const MobileBarChart = ({ data, max, isDark, currency }) => {
+const MobileBarChart = ({ data, max, isDark, currency, label, language }) => {
   if (!data.length) return null;
 
   return (
-    <div className="mt-4" role="img" aria-label={`${data.length} ${data.length === 1 ? 'day' : 'days'} of earnings`}>
-      <div className="flex h-24 items-end gap-1.5">
-        {data.map((item) => {
-          const height = max > 0 ? (item.amount / max) * 100 : 0;
-          const empty = item.amount === 0;
+    <div className="mt-4">
+      <div className="theme-text-muted mb-2 text-[11px]">{label}</div>
+      <div className="overflow-x-auto pb-1" tabIndex={0} role="region" aria-label={label}>
+        <div style={{ minWidth: data.length * 38 }}>
+          <div className="flex h-24 items-end gap-1.5">
+            {data.map((item) => {
+              const height = max > 0 ? (item.amount / max) * 100 : 0;
+              const empty = item.amount === 0;
 
-          return (
-            <div key={item.date} className="flex h-full flex-1 flex-col items-center justify-end">
-              <div
-                className={`w-full rounded-sm transition-all ${
-                  empty
-                    ? isDark ? 'bg-white/[0.05]' : 'bg-slate-200'
-                    : 'theme-accent-bg'
-                }`}
-                style={{
-                  height: `${Math.max(height, 3)}%`,
-                  minHeight: 2,
-                  backgroundColor: empty ? undefined : 'var(--accent-primary)'
-                }}
-                title={empty ? '' : formatCurrency(item.amount, currency)}
-              />
-            </div>
-          );
-        })}
-      </div>
-      <div className="mt-1.5 flex gap-1.5">
-        {data.map((item) => (
-          <div key={item.date} className="theme-text-muted flex-1 text-center text-[9px]">
-            {item.label}
+              return (
+                <div key={item.date} className="flex h-full flex-1 flex-col items-center justify-end">
+                  <div
+                    className={`w-full rounded-sm transition-all ${
+                      empty
+                        ? isDark ? 'bg-white/[0.05]' : 'bg-slate-200'
+                        : 'theme-accent-bg'
+                    }`}
+                    style={{
+                      height: `${Math.max(height, 3)}%`,
+                      minHeight: 2,
+                      backgroundColor: empty ? undefined : 'var(--accent-primary)'
+                    }}
+                    title={`${formatDate(item.date, language)}: ${formatCurrency(item.amount, currency)}`}
+                  />
+                </div>
+              );
+            })}
           </div>
-        ))}
+          <div className="mt-1.5 flex gap-1.5">
+            {data.map((item) => (
+              <div key={item.date} className="theme-text-muted flex-1 text-center text-[9px]">
+                {item.label}
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -234,9 +248,8 @@ const ExpenseBreakdown = ({ expensesByType, currency, t, isDark }) => {
 
 const StatisticsScreen = () => {
   const { t, shifts, settings } = useApp();
-  const { enabledFields, currency, statisticsFields } = settings;
+  const { currency, statisticsFields } = settings;
   const sf = statisticsFields || {}; // Safe access
-  const isHourly = settings.workType !== 'pieceWork';
   const isDark = settings.theme !== 'light';
   
   // Calculate previous FULL month (e.g., in January 2026 show December 1-31, 2025)
@@ -280,10 +293,13 @@ const StatisticsScreen = () => {
     const { startDate, endDate } = activeDateRange;
     return shifts.filter(shift => isDateInRange(shift.date, startDate, endDate));
   }, [shifts, activeDateRange]);
+  const enabledFields = getEnabledFieldsForShifts(filteredShifts, settings.enabledFields);
   
   const stats = useMemo(() => {
     return calculateStatistics(filteredShifts, settings);
   }, [filteredShifts, settings]);
+  const hasPieceWorkShifts = filteredShifts.some(shift => getShiftPaySettings(shift, settings).workType === 'pieceWork');
+  const tipsCardDeduction = Math.max(0, stats.totalTipsCardGross - stats.totalTipsCard);
   
   const periodButtons = [
     { id: 'today', label: t.today },
@@ -292,25 +308,6 @@ const StatisticsScreen = () => {
     { id: 'custom', label: t.custom }
   ];
   
-  const formatTipsCardValue = () => {
-    if (settings.tipsCardPercent > 0 && stats.totalTipsCardGross > 0) {
-      const gross = formatCurrency(stats.totalTipsCardGross, currency);
-      const net = formatCurrency(stats.totalTipsCard, currency);
-      return `${gross} (${net})`;
-    }
-    return formatCurrency(stats.totalTipsCard, currency);
-  };
-
-  const mobileTipsCardValue = (() => {
-    if (settings.tipsCardPercent > 0 && stats.totalTipsCardGross > 0) {
-      return {
-        value: formatCurrency(stats.totalTipsCardGross, currency),
-        valueSecondLine: `→ ${formatCurrency(stats.totalTipsCard, currency)}`
-      };
-    }
-    return { value: formatCurrency(stats.totalTipsCard, currency) };
-  })();
-
   const activeRangeLabel = useMemo(() => {
     const from = formatDate(activeDateRange.startDate, settings.language);
     const to = formatDate(activeDateRange.endDate, settings.language);
@@ -326,14 +323,12 @@ const StatisticsScreen = () => {
       earningsByDate.set(shift.date, (earningsByDate.get(shift.date) || 0) + baseEarnings);
     });
 
-    const maxBars = period === 'thisWeek' ? 7 : 14;
     return Array.from(earningsByDate.entries())
       .sort(([firstDate], [secondDate]) => firstDate.localeCompare(secondDate))
-      .slice(-maxBars)
       .map(([date, amount]) => ({
         date,
         amount,
-        label: date.slice(8, 10)
+        label: formatDate(date, settings.language, 'd/M')
       }));
   }, [filteredShifts, period, settings]);
 
@@ -397,23 +392,18 @@ const StatisticsScreen = () => {
               isDark ? 'border-white/[0.05] bg-slate-800/55' : 'border-slate-200 bg-white'
             }`}>
               <MobileSectionLabel>
-                {sf.totalEarnings !== false
-                  ? `${isHourly ? t.totalEarnings : t.earnedAmount} · ${stats.shiftsCount} ${(t.shiftsCount || '').toLowerCase()}`
-                  : `${t.netIncome} · ${stats.shiftsCount} ${(t.shiftsCount || '').toLowerCase()}`}
+                {`${t.netIncome} · ${stats.shiftsCount} ${(t.shiftsCount || '').toLowerCase()}`}
               </MobileSectionLabel>
               <div className="mt-2 flex items-baseline gap-3">
                 <div className="theme-text-primary text-[38px] font-bold leading-none tracking-tight tabular-nums">
-                  {formatCurrency(
-                    sf.totalEarnings !== false ? stats.totalEarnings : stats.netIncome,
-                    currency
-                  )}
+                  {formatCurrency(stats.netIncome, currency)}
                 </div>
               </div>
               {sf.totalEarnings !== false && (
                 <div className="theme-text-muted mt-1.5 text-xs">
-                  {t.netIncome}:{' '}
+                  {t.baseEarnings || t.totalEarnings}:{' '}
                   <span className="theme-text-secondary font-semibold tabular-nums">
-                    {formatCurrency(stats.netIncome, currency)}
+                    {formatCurrency(stats.totalEarnings, currency)}
                   </span>
                 </div>
               )}
@@ -424,6 +414,8 @@ const StatisticsScreen = () => {
                   max={mobileChartMax}
                   isDark={isDark}
                   currency={currency}
+                  label={t.baseEarnings || t.totalEarnings}
+                  language={settings.language}
                 />
               )}
             </div>
@@ -457,7 +449,7 @@ const StatisticsScreen = () => {
             {(() => {
               const cells = [];
 
-              if (!isHourly && stats.totalOrders > 0) {
+              if (hasPieceWorkShifts && stats.totalOrders > 0) {
                 cells.push(
                   <MobileMiniStat
                     key="orders"
@@ -479,16 +471,15 @@ const StatisticsScreen = () => {
                   />
                 );
               }
-              if (sf.tipsCard !== false && enabledFields.tipsCard && stats.totalTipsCard > 0) {
+              if (sf.tipsCard !== false && enabledFields.tipsCard && stats.totalTipsCardGross > 0) {
                 cells.push(
                   <MobileMiniStat
                     key="tips-card"
-                    label={t.totalTipsCard}
-                    value={mobileTipsCardValue.value}
-                    valueSecondLine={mobileTipsCardValue.valueSecondLine}
+                    label={t.netTipsCard || t.totalTipsCard}
+                    value={formatCurrency(stats.totalTipsCard, currency)}
                     color="theme-info-text"
-                    subValue={settings.tipsCardPercent > 0
-                      ? `${t.deduction}: ${settings.tipsCardPercent}%`
+                    subValue={tipsCardDeduction > 0
+                      ? `${t.deduction}: ${formatCurrency(tipsCardDeduction, currency)}`
                       : undefined}
                     isDark={isDark}
                   />
@@ -693,7 +684,7 @@ const StatisticsScreen = () => {
             {sf.totalEarnings !== false && (
               <StatCard 
                 icon={DollarSign} 
-                label={isHourly ? t.totalEarnings : t.earnedAmount} 
+                label={t.baseEarnings || t.totalEarnings}
                 value={formatCurrency(stats.totalEarnings, currency)} 
                 color="theme-income-text" 
               />
@@ -708,7 +699,7 @@ const StatisticsScreen = () => {
               />
             )}
             
-            {!isHourly && stats.totalOrders > 0 && (
+            {hasPieceWorkShifts && stats.totalOrders > 0 && (
               <StatCard 
                 icon={Package} 
                 label={t.orders} 
@@ -726,13 +717,13 @@ const StatisticsScreen = () => {
               />
             )}
             
-            {sf.tipsCard !== false && enabledFields.tipsCard && stats.totalTipsCard > 0 && (
+            {sf.tipsCard !== false && enabledFields.tipsCard && stats.totalTipsCardGross > 0 && (
               <StatCard 
                 icon={CreditCard} 
-                label={t.totalTipsCard} 
-                value={formatTipsCardValue()} 
+                label={t.netTipsCard || t.totalTipsCard}
+                value={formatCurrency(stats.totalTipsCard, currency)}
                 color="theme-info-text" 
-                subValue={settings.tipsCardPercent > 0 ? `${t.deduction}: ${settings.tipsCardPercent}%` : undefined} 
+                subValue={tipsCardDeduction > 0 ? `${t.deduction}: ${formatCurrency(tipsCardDeduction, currency)}` : undefined}
               />
             )}
             
@@ -837,10 +828,10 @@ const StatisticsScreen = () => {
 const EXPORT_COLUMNS = [
   { id: 'date', label: 'date', required: true },
   { id: 'hours', label: 'hours' },
-  { id: 'earnings', label: 'earnings' },
-  { id: 'earnedAmount', label: 'earnedAmount' },
+  { id: 'earnings', label: 'baseEarnings' },
+  { id: 'netIncome', label: 'netIncome' },
   { id: 'tipsCash', label: 'tipsCash' },
-  { id: 'tipsCard', label: 'tipsCard' },
+  { id: 'tipsCard', label: 'netTipsCard' },
   { id: 'mileage', label: 'mileage' },
   { id: 'expenses', label: 'expenses' },
   { id: 'bonus', label: 'bonus' },
@@ -850,31 +841,18 @@ const EXPORT_COLUMNS = [
 
 const ExportButton = ({ shifts, settings, t, isDark, dateFrom, dateTo, compact = false }) => {
   const [showModal, setShowModal] = useState(false);
-  const { enabledFields, workType } = settings;
-  const isHourly = workType !== 'pieceWork';
-  const [selectedFields, setSelectedFields] = useState(() => (
-    isHourly
-      ? ['date', 'hours', 'earnings', 'tipsCash', 'tipsCard']
-      : ['date', 'hours', 'earnedAmount', 'tipsCash', 'tipsCard']
-  ));
-
-  useEffect(() => {
-    setSelectedFields(prev => {
-      const next = prev.filter(fieldId => fieldId !== 'earnings' && fieldId !== 'earnedAmount');
-      return isHourly ? [...next, 'earnings'] : [...next, 'earnedAmount'];
-    });
-  }, [isHourly]);
+  const enabledFields = getEnabledFieldsForShifts(shifts, settings.enabledFields);
+  const hasPieceWorkShifts = shifts.some(shift => getShiftPaySettings(shift, settings).workType === 'pieceWork');
+  const [selectedFields, setSelectedFields] = useState(['date', 'hours', 'earnings', 'tipsCash', 'tipsCard', 'netIncome']);
   
   // Filter available columns based on settings
   const availableColumns = EXPORT_COLUMNS.filter(col => {
-    if (col.id === 'earnings') return isHourly;
-    if (col.id === 'earnedAmount') return !isHourly;
     if (col.id === 'tipsCash') return enabledFields?.tipsCash !== false;
     if (col.id === 'tipsCard') return enabledFields?.tipsCard !== false;
     if (col.id === 'mileage') return enabledFields?.mileage !== false;
     if (col.id === 'expenses') return enabledFields?.expenses !== false;
     if (col.id === 'bonus' || col.id === 'bonusComment') return enabledFields?.bonus !== false;
-    if (col.id === 'orders' || col.id === 'earnedAmount') return !isHourly;
+    if (col.id === 'orders') return hasPieceWorkShifts;
     return true;
   });
   
@@ -902,15 +880,16 @@ const ExportButton = ({ shifts, settings, t, isDark, dateFrom, dateTo, compact =
     const XLSX = await import('xlsx');
     
     // Prepare data
-    const data = shifts
+    const exportFields = availableColumns.filter(column => selectedFields.includes(column.id));
+    const data = [...shifts]
       .sort((a, b) => new Date(a.date) - new Date(b.date))
       .map(shift => {
         const row = {};
         const baseEarnings = calculateShiftBaseEarnings(shift, settings);
-        const totalExpenses = shift.expenses?.reduce((sum, e) => sum + (e.amount || 0), 0) || 0;
+        const totalExpenses = calculateTotalExpenses(shift.expenses);
         
-        selectedFields.forEach(fieldId => {
-          const label = t[fieldId] || fieldId;
+        exportFields.forEach(({ id: fieldId, label: labelKey }) => {
+          const label = t[labelKey] || t[fieldId] || fieldId;
           switch (fieldId) {
             case 'date':
               row[label] = shift.date;
@@ -921,14 +900,14 @@ const ExportButton = ({ shifts, settings, t, isDark, dateFrom, dateTo, compact =
             case 'earnings':
               row[label] = baseEarnings;
               break;
-            case 'earnedAmount':
-              row[label] = shift.earnedAmount || 0;
+            case 'netIncome':
+              row[label] = calculateShiftNetIncome(shift, settings);
               break;
             case 'tipsCash':
               row[label] = shift.tipsCash || 0;
               break;
             case 'tipsCard':
-              row[label] = shift.tipsCard || 0;
+              row[label] = calculateShiftNetTipsCard(shift, settings);
               break;
             case 'mileage':
               row[label] = shift.mileage || 0;
@@ -943,7 +922,9 @@ const ExportButton = ({ shifts, settings, t, isDark, dateFrom, dateTo, compact =
               row[label] = shift.bonusComment || '';
               break;
             case 'orders':
-              row[label] = shift.ordersCount || 0;
+              row[label] = getShiftPaySettings(shift, settings).workType === 'pieceWork'
+                ? shift.ordersCount || 0
+                : '';
               break;
           }
         });
@@ -955,8 +936,8 @@ const ExportButton = ({ shifts, settings, t, isDark, dateFrom, dateTo, compact =
     const ws = XLSX.utils.json_to_sheet(data);
     
     // Auto-width columns
-    const colWidths = selectedFields.map(fieldId => {
-      const label = t[fieldId] || fieldId;
+    const colWidths = exportFields.map(({ id, label: labelKey }) => {
+      const label = t[labelKey] || t[id] || id;
       return { wch: Math.max(label.length + 2, 12) };
     });
     ws['!cols'] = colWidths;
@@ -1127,10 +1108,10 @@ const CommentsSection = ({ title, comments, icon, color, isDark, currency, langu
 // Available columns for shifts list
 const SHIFT_COLUMNS = [
   { id: 'hours', label: 'hours', icon: Clock },
-  { id: 'earnings', label: 'earnings', icon: DollarSign },
-  { id: 'earnedAmount', label: 'earnedAmount', icon: DollarSign },
+  { id: 'earnings', label: 'baseEarnings', icon: DollarSign },
+  { id: 'netIncome', label: 'netIncome', icon: DollarSign },
   { id: 'tipsCash', label: 'tipsCash', icon: Banknote },
-  { id: 'tipsCard', label: 'tipsCard', icon: CreditCard },
+  { id: 'tipsCard', label: 'netTipsCard', icon: CreditCard },
   { id: 'mileage', label: 'mileage', icon: Car },
   { id: 'expenses', label: 'expenses', icon: Receipt },
   { id: 'bonus', label: 'bonus', icon: Gift },
@@ -1141,35 +1122,24 @@ const SHIFT_COLUMNS = [
 const ShiftsList = ({ shifts, settings, t, isDark }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [showColumnSelector, setShowColumnSelector] = useState(false);
-  const { currency, enabledFields, workType } = settings;
-  const isHourly = workType !== 'pieceWork';
-  const [selectedColumns, setSelectedColumns] = useState(() => (
-    isHourly ? ['hours', 'earnings'] : ['hours', 'earnedAmount']
-  ));
-
-  /* eslint-disable react-hooks/set-state-in-effect */
-  useEffect(() => {
-    setSelectedColumns(prev => {
-      const next = prev.filter(colId => colId !== 'earnings' && colId !== 'earnedAmount');
-      return isHourly ? [...next, 'earnings'] : [...next, 'earnedAmount'];
-    });
-  }, [isHourly]);
-  /* eslint-enable react-hooks/set-state-in-effect */
+  const { currency } = settings;
+  const enabledFields = getEnabledFieldsForShifts(shifts, settings.enabledFields);
+  const hasPieceWorkShifts = shifts.some(shift => getShiftPaySettings(shift, settings).workType === 'pieceWork');
+  const [selectedColumns, setSelectedColumns] = useState(['hours', 'netIncome']);
   
   if (shifts.length === 0) return null;
   
   // Filter available columns based on enabled fields
   const availableColumns = SHIFT_COLUMNS.filter(col => {
-    if (col.id === 'earnings') return isHourly;
-    if (col.id === 'earnedAmount') return !isHourly;
     if (col.id === 'tipsCash') return enabledFields?.tipsCash !== false;
     if (col.id === 'tipsCard') return enabledFields?.tipsCard !== false;
     if (col.id === 'mileage') return enabledFields?.mileage !== false;
     if (col.id === 'expenses') return enabledFields?.expenses !== false;
     if (col.id === 'bonus') return enabledFields?.bonus !== false;
-    if (col.id === 'orders') return !isHourly;
+    if (col.id === 'orders') return hasPieceWorkShifts;
     return true;
   });
+  const visibleColumns = selectedColumns.filter(colId => availableColumns.some(col => col.id === colId));
   
   // Sort by date descending
   const sortedShifts = [...shifts].sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -1184,18 +1154,18 @@ const ShiftsList = ({ shifts, settings, t, isDark }) => {
   
   const getColumnValue = (shift, colId) => {
     const baseEarnings = calculateShiftBaseEarnings(shift, settings);
-    const totalExpenses = shift.expenses?.reduce((sum, e) => sum + (e.amount || 0), 0) || 0;
+    const totalExpenses = calculateTotalExpenses(shift.expenses);
     
     switch (colId) {
       case 'hours': return formatTime(shift.totalMinutes);
       case 'earnings': return formatCurrency(baseEarnings, currency);
-      case 'earnedAmount': return formatCurrency(shift.earnedAmount || 0, currency);
+      case 'netIncome': return formatCurrency(calculateShiftNetIncome(shift, settings), currency);
       case 'tipsCash': return shift.tipsCash ? formatCurrency(shift.tipsCash, currency) : '-';
-      case 'tipsCard': return shift.tipsCard ? formatCurrency(shift.tipsCard, currency) : '-';
+      case 'tipsCard': return shift.tipsCard ? formatCurrency(calculateShiftNetTipsCard(shift, settings), currency) : '-';
       case 'mileage': return shift.mileage ? `${shift.mileage} ${t.km || 'км'}` : '-';
       case 'expenses': return totalExpenses > 0 ? formatCurrency(totalExpenses, currency) : '-';
       case 'bonus': return shift.bonus ? formatCurrency(shift.bonus, currency) : '-';
-      case 'orders': return shift.ordersCount || '-';
+      case 'orders': return getShiftPaySettings(shift, settings).workType === 'pieceWork' ? shift.ordersCount || '-' : '-';
       default: return '-';
     }
   };
@@ -1203,7 +1173,7 @@ const ShiftsList = ({ shifts, settings, t, isDark }) => {
   const getColumnColor = (colId) => {
     switch (colId) {
       case 'earnings': return 'theme-income-text';
-      case 'earnedAmount': return 'theme-info-text';
+      case 'netIncome': return 'theme-income-text';
       case 'tipsCash': return 'theme-income-soft-text';
       case 'tipsCard': return 'theme-info-text';
       case 'expenses': return 'theme-danger-text';
@@ -1285,7 +1255,7 @@ const ShiftsList = ({ shifts, settings, t, isDark }) => {
               }`} style={{ boxShadow: '4px 0 8px rgba(0,0,0,0.3)' }}>
                 {t.date || 'Дата'}
               </div>
-              {selectedColumns.map(colId => {
+              {visibleColumns.map(colId => {
                 const col = SHIFT_COLUMNS.find(c => c.id === colId);
                 return (
                   <span key={colId} className="min-w-[80px] px-3 py-2 text-right flex-shrink-0">
@@ -1308,7 +1278,7 @@ const ShiftsList = ({ shifts, settings, t, isDark }) => {
                 }`} style={{ boxShadow: '4px 0 8px rgba(0,0,0,0.3)' }}>
                   {formatDate(shift.date, settings.language)}
                 </div>
-                {selectedColumns.map(colId => (
+                {visibleColumns.map(colId => (
                   <span 
                     key={colId} 
                     className={`text-sm font-medium min-w-[80px] px-3 py-3 text-right flex-shrink-0 ${getColumnColor(colId)}`}

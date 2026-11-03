@@ -1,17 +1,19 @@
 import React, { useState, useEffect } from 'react';
+import { parseISO } from 'date-fns';
 import { Plus, Trash2, Car, Banknote, CreditCard, Gift, Receipt, Package, Clock, ChevronDown, ChevronUp } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import Modal from '@/components/ui/Modal';
 import { Button, Input, Select, Toggle, Card } from '@/components/ui';
-import { getEffectiveDate } from '@/utils/dateUtils';
-import { calculateEarnings, calculateMileage, calculateNetTipsCard } from '@/utils/calculations';
+import { calculateShiftMinutes, getEffectiveDate } from '@/utils/dateUtils';
+import { calculateShiftBaseEarnings, calculateShiftNetIncome, calculateMileage, calculateShiftNetTipsCard, getShiftPaySettings } from '@/utils/calculations';
 import { formatCurrency, formatTime } from '@/utils/formatters';
 import { expenseTypes } from '@/config/defaults';
 
 const ShiftModal = ({ isOpen, onClose, shift = null }) => {
-  const { t, settings, addShift, updateShift } = useApp();
+  const { t, settings, addShift, updateShift, settingsSaving } = useApp();
   const isEditing = !!shift;
-  const isHourly = settings.workType !== 'pieceWork';
+  const paySettings = getShiftPaySettings(shift || {}, settings);
+  const isHourly = paySettings.workType !== 'pieceWork';
   const isDark = settings.theme !== 'light';
   
   // Form state
@@ -152,21 +154,7 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
   
   // Calculate time from range
   const calculateTimeFromRange = () => {
-    if (!startTime || !endTime) return { hours: 0, minutes: 0 };
-    
-    const [startH, startM] = startTime.split(':').map(Number);
-    const [endH, endM] = endTime.split(':').map(Number);
-    
-    let totalMinutes = (endH * 60 + endM) - (startH * 60 + startM);
-    
-    // Handle overnight shifts
-    if (totalMinutes < 0) {
-      totalMinutes += 24 * 60;
-    }
-    
-    // Subtract break
-    const breakMins = parseInt(breakMinutes) || 0;
-    totalMinutes = Math.max(0, totalMinutes - breakMins);
+    const totalMinutes = calculateShiftMinutes({ timeMode: 'range', startTime, endTime, hasBreak, breakMinutes });
     
     return {
       hours: Math.floor(totalMinutes / 60),
@@ -176,11 +164,7 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
   
   // Get total minutes based on mode
   const getTotalMinutes = () => {
-    if (timeMode === 'range') {
-      const { hours: h, minutes: m } = calculateTimeFromRange();
-      return h * 60 + m;
-    }
-    return (parseInt(hours) || 0) * 60 + (parseInt(minutes) || 0);
+    return calculateShiftMinutes({ timeMode, startTime, endTime, hours, minutes, hasBreak, breakMinutes });
   };
   
   // Initialize form with shift data if editing
@@ -247,18 +231,22 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
     ? calculateMileage(startOdometer, endOdometer)
     : parseFloat(mileage) || 0;
   
-  const netTipsCard = calculateNetTipsCard(parseFloat(tipsCard) || 0, settings.tipsCardPercent);
   const previewTotalMinutes = getTotalMinutes();
-  const previewBaseEarnings = isHourly
-    ? calculateEarnings(previewTotalMinutes, settings, date)
-    : (parseFloat(earnedAmount) || 0);
+  const previewShift = {
+    ...shift,
+    paySettings,
+    date,
+    totalMinutes: previewTotalMinutes,
+    earnedAmount: parseFloat(earnedAmount) || 0,
+    tipsCash: parseFloat(tipsCash) || 0,
+    tipsCard: parseFloat(tipsCard) || 0,
+    bonus: parseFloat(bonus) || 0,
+    expenses
+  };
+  const netTipsCard = calculateShiftNetTipsCard(previewShift, settings);
+  const previewBaseEarnings = calculateShiftBaseEarnings(previewShift, settings);
   const previewExpenses = expenses.reduce((sum, expense) => sum + (expense.amount || 0), 0);
-  const previewNetIncome =
-    previewBaseEarnings +
-    (parseFloat(tipsCash) || 0) +
-    netTipsCard +
-    (parseFloat(bonus) || 0) -
-    previewExpenses;
+  const previewNetIncome = calculateShiftNetIncome(previewShift, settings);
   const hasBonusContent = (parseFloat(bonus) || 0) > 0 || bonusComment.trim().length > 0;
   const workTimeHasError = Boolean(errors.totalMinutes || errors.hours || errors.minutes || errors.startTime || errors.endTime || errors.breakMinutes);
   const pieceworkHasError = Boolean(errors.ordersCount || errors.earnedAmount);
@@ -304,6 +292,7 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
   };
   
   const handleSave = async () => {
+    if (settingsSaving || saving) return;
     const nextErrors = {};
     const dateValue = date?.trim();
     const hoursState = parseNumber(hours, { integer: true });
@@ -340,7 +329,7 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
       if (!endTime) {
         nextErrors.endTime = getErrorText('errorEndTimeRequired', 'End time is required');
       }
-      if (breakState.invalid || breakState.value < 0) {
+      if (hasBreak && (breakState.invalid || breakState.value < 0)) {
         nextErrors.breakMinutes = getErrorText('errorBreakInvalid', 'Break must be 0 or greater');
       }
     }
@@ -401,6 +390,7 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
     setSaving(true);
 
     const shiftData = {
+      paySettings,
       date: dateValue,
       timeMode,
       startTime,
@@ -408,8 +398,8 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
       hours: timeMode === 'range' ? calculatedTime.hours : hoursState.value,
       minutes: timeMode === 'range' ? calculatedTime.minutes : minutesState.value,
       totalMinutes,
-      hasBreak,
-      breakMinutes: breakState.value,
+      hasBreak: timeMode === 'range' && hasBreak,
+      breakMinutes: timeMode === 'range' && hasBreak ? breakState.value : 0,
       ordersCount: ordersState.value,
       earnedAmount: earnedState.value,
       mileageMode,
@@ -462,14 +452,21 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
       onClose={onClose}
       title={isEditing ? t.editShift : t.addShift}
       footer={
-        <>
+        <div className="w-full space-y-3">
+          {errors.general && (
+            <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400">
+              {errors.general}
+            </p>
+          )}
+          <div className="flex gap-3">
           <Button variant="secondary" onClick={onClose} className="flex-1 min-h-[42px]">
             {t.cancel}
           </Button>
-          <Button onClick={handleSave} loading={saving} className="flex-1 min-h-[42px]">
-            {t.save}
+          <Button onClick={handleSave} loading={saving} disabled={settingsSaving} className="flex-1 min-h-[42px]">
+            {settingsSaving ? t.settingsSaving : t.save}
           </Button>
-        </>
+          </div>
+        </div>
       }
     >
       <div className="relative">
@@ -499,16 +496,20 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
         <div className={`shift-form-shell ${isDark ? 'border border-white/[0.05] bg-slate-800/38' : 'border border-slate-200 bg-white/90'}`}>
         {/* Date */}
         <div className="px-4 py-3">
-          <label className="block theme-text-muted text-sm mb-2">{t.date}</label>
+          <label htmlFor="shift-date" className="block theme-text-muted text-sm mb-2">{t.date}</label>
           <input
+            id="shift-date"
             type="date"
             value={date}
+            aria-invalid={Boolean(errors.date)}
+            aria-describedby={errors.date ? 'shift-date-error' : undefined}
             onChange={(e) => {
               setDate(e.target.value);
               clearError('date');
             }}
                   className="w-full theme-bg-input rounded-xl px-4 py-3 theme-text-primary focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)] box-border"
           />
+          {errors.date && <p id="shift-date-error" role="alert" className="mt-2 text-sm text-red-400">{errors.date}</p>}
         </div>
         
         {/* Work Time */}
@@ -517,6 +518,7 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
             <Clock className="w-5 h-5 text-blue-400" />
             <span className="theme-text-primary font-medium">{t.workTime}</span>
           </div>
+          {errors.totalMinutes && <p role="alert" className="mb-3 text-sm text-red-400">{errors.totalMinutes}</p>}
           
           {/* Time mode toggle */}
           <div className="mb-3 flex gap-2">
@@ -624,7 +626,11 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
               <div className="mb-2.5">
                 <Toggle
                   checked={hasBreak}
-                  onChange={setHasBreak}
+                  onChange={(value) => {
+                    setHasBreak(value);
+                    clearError('breakMinutes');
+                    clearError('totalMinutes');
+                  }}
                   label={t.addBreak}
                 />
                 {hasBreak && (
@@ -820,9 +826,9 @@ const ShiftModal = ({ isOpen, onClose, shift = null }) => {
                     floatingError={activeErrorField === 'tipsCard'}
                     errorClassName={activeErrorField === 'tipsCard' ? 'field-shake' : ''}
                   />
-                  {parseFloat(tipsCard) > 0 && settings.tipsCardPercent > 0 && (
+                  {parseFloat(tipsCard) > 0 && paySettings.tipsCardPercent > 0 && (
                     <div className="mt-1.5 text-xs theme-text-muted">
-                      -{settings.tipsCardPercent}% → 
+                      -{paySettings.tipsCardPercent}% →
                       <span className="text-green-400 font-medium ml-1">
                         {formatCurrency(tipsCard, settings.currency)} ({formatCurrency(netTipsCard, settings.currency)})
                       </span>
@@ -1015,7 +1021,7 @@ const formatDateLabel = (dateValue, t, language) => {
     return t.date;
   }
 
-  const date = new Date(dateValue);
+  const date = parseISO(dateValue);
 
   if (Number.isNaN(date.getTime())) {
     return dateValue;

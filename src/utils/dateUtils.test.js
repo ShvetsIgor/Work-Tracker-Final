@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   calculateBreakDuration,
+  calculateShiftMinutes,
   formatDate,
   formatDateFull,
   formatTime,
@@ -13,6 +14,28 @@ import {
   parseTimeToMinutes,
   getTodayString,
 } from './dateUtils';
+
+describe('calculateShiftMinutes', () => {
+  const range = { timeMode: 'range', startTime: '09:00', endTime: '17:00', breakMinutes: '30' };
+
+  it('stops deducting a previously entered break when its toggle is disabled', () => {
+    expect(calculateShiftMinutes({ ...range, hasBreak: true })).toBe(450);
+    expect(calculateShiftMinutes({ ...range, hasBreak: false })).toBe(480);
+  });
+
+  it('deducts an enabled break from a shift across midnight', () => {
+    expect(calculateShiftMinutes({ ...range, startTime: '22:00', endTime: '06:00', hasBreak: true })).toBe(450);
+  });
+
+  it('treats manual time as an already entered duration', () => {
+    expect(calculateShiftMinutes({ ...range, timeMode: 'manual', hours: '8', minutes: '15', hasBreak: true })).toBe(495);
+  });
+
+  it('returns zero for incomplete ranges or a break longer than the shift', () => {
+    expect(calculateShiftMinutes({ ...range, startTime: '' })).toBe(0);
+    expect(calculateShiftMinutes({ ...range, hasBreak: true, breakMinutes: '600' })).toBe(0);
+  });
+});
 
 describe('getEffectiveDate', () => {
   afterEach(() => {

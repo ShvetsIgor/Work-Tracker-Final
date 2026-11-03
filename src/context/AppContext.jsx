@@ -1,443 +1,414 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { 
-  onAuthStateChanged, 
-  signInWithEmailAndPassword, 
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signOut,
   sendPasswordResetEmail,
   signInWithPopup
 } from 'firebase/auth';
-import { 
-  doc, 
-  getDoc, 
-  setDoc, 
+import {
+  doc,
+  getDoc,
+  setDoc,
   updateDoc,
   collection,
-  query,
-  orderBy,
-  onSnapshot,
   addDoc,
   deleteDoc
 } from 'firebase/firestore';
 import { auth, db, googleProvider } from '@/config/firebase';
 import { defaultSettings } from '@/config/defaults';
 import { getTranslation, isRTL } from '@/i18n/translations';
+import { getShiftPaySettings } from '@/utils/calculations';
+import { arePaySettingsValid, createShiftRecord, hasPaySettingsChanged, mergeSettingsPatch, pinLegacyShiftPaySettings, subscribeToAccountData, updateFinancialSettings, updateShiftRecord } from './accountData';
 
-// Create context
 const AppContext = createContext(null);
 
-// Custom hook to use app context
 export const useApp = () => {
   const context = useContext(AppContext);
-  if (!context) {
-    throw new Error('useApp must be used within AppProvider');
-  }
+  if (!context) throw new Error('useApp must be used within AppProvider');
   return context;
 };
 
-// Provider component
 export const AppProvider = ({ children }) => {
   const shiftsUnsubscribeRef = useRef(null);
-  const settingsRequestIdRef = useRef(0);
+  const sessionRef = useRef(0);
+  const firebaseUserRef = useRef(null);
+  const committedSettingsRef = useRef(defaultSettings);
+  const dataReadyRef = useRef(false);
+  const accountWritesRef = useRef(Promise.resolve());
+  const pendingSettingsRef = useRef(0);
+  const authActionRef = useRef(0);
 
-  // Auth state
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState(null);
-  
-  // App state
   const [settings, setSettings] = useState(defaultSettings);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsSaveError, setSettingsSaveError] = useState('');
   const [settingsLastSavedAt, setSettingsLastSavedAt] = useState(null);
   const [shifts, setShifts] = useState([]);
   const [loading, setLoading] = useState(false);
-  
-  // Derived state
+  const [dataLoading, setDataLoading] = useState(false);
+  const [dataError, setDataError] = useState('');
+
   const t = useMemo(() => getTranslation(settings.language), [settings.language]);
   const rtl = useMemo(() => isRTL(settings.language), [settings.language]);
 
   const cleanupShiftsSubscription = useCallback(() => {
-    if (shiftsUnsubscribeRef.current) {
-      shiftsUnsubscribeRef.current();
-      shiftsUnsubscribeRef.current = null;
-    }
+    shiftsUnsubscribeRef.current?.();
+    shiftsUnsubscribeRef.current = null;
   }, []);
-  
-  // Listen to auth state changes
-  useEffect(() => {
-    const unsubscribeAuth = onAuthStateChanged(auth, async (firebaseUser) => {
-      cleanupShiftsSubscription();
 
+  const resetAccountData = useCallback(() => {
+    dataReadyRef.current = false;
+    committedSettingsRef.current = defaultSettings;
+    accountWritesRef.current = Promise.resolve();
+    pendingSettingsRef.current = 0;
+    setSettings(defaultSettings);
+    setSettingsSaving(false);
+    setSettingsSaveError('');
+    setSettingsLastSavedAt(null);
+    setShifts([]);
+    setDataError('');
+  }, []);
+
+  const loadAccountData = useCallback(async (firebaseUser) => {
+    const session = ++sessionRef.current;
+    const isCurrent = () => sessionRef.current === session && firebaseUserRef.current?.uid === firebaseUser.uid;
+    cleanupShiftsSubscription();
+    resetAccountData();
+    setUser({ id: firebaseUser.uid, email: firebaseUser.email, name: firebaseUser.displayName || null });
+    setDataLoading(true);
+
+    try {
+      const unsubscribe = await subscribeToAccountData({
+        db,
+        userId: firebaseUser.uid,
+        isCurrent,
+        onSettings: (loadedSettings) => {
+          committedSettingsRef.current = loadedSettings;
+          setSettings(loadedSettings);
+        },
+        onProfile: (profileData) => setUser(current => current?.id === firebaseUser.uid ? {
+          ...current,
+          name: profileData.name || current.name || null
+        } : current),
+        onShifts: (loadedShifts) => {
+          setShifts(loadedShifts);
+          dataReadyRef.current = true;
+          setDataLoading(false);
+          setDataError('');
+        },
+        onError: (error) => {
+          console.error('Error subscribing to shifts:', error);
+          dataReadyRef.current = false;
+          setDataLoading(false);
+          setDataError('errorShiftsLoad');
+        }
+      });
+      if (isCurrent()) shiftsUnsubscribeRef.current = unsubscribe;
+      else unsubscribe?.();
+    } catch (error) {
+      if (!isCurrent()) return;
+      console.error('Error loading account data:', error);
+      dataReadyRef.current = false;
+      setDataLoading(false);
+      setDataError('errorDataLoad');
+    }
+  }, [cleanupShiftsSubscription, resetAccountData]);
+
+  useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      firebaseUserRef.current = firebaseUser;
       if (firebaseUser) {
-        // Load user profile to get name
-        const profileRef = doc(db, 'users', firebaseUser.uid, 'profile', 'info');
-        const profileSnap = await getDoc(profileRef);
-        const profileData = profileSnap.exists() ? profileSnap.data() : {};
-        
-        setUser({
-          id: firebaseUser.uid,
-          email: firebaseUser.email,
-          name: profileData.name || null
-        });
-        
-        // Load user settings
-        await loadSettings(firebaseUser.uid);
-        
-        // Subscribe to shifts
-        shiftsUnsubscribeRef.current = subscribeToShifts(firebaseUser.uid);
+        void loadAccountData(firebaseUser);
       } else {
+        ++sessionRef.current;
+        cleanupShiftsSubscription();
+        resetAccountData();
         setUser(null);
-        setSettings(defaultSettings);
-        setSettingsSaving(false);
-        setSettingsSaveError('');
-        setSettingsLastSavedAt(null);
-        setShifts([]);
+        setDataLoading(false);
       }
+      // Authentication has finished even if profile or settings reads fail.
       setAuthLoading(false);
+    }, (error) => {
+      ++sessionRef.current;
+      firebaseUserRef.current = null;
+      cleanupShiftsSubscription();
+      resetAccountData();
+      setUser(null);
+      setDataLoading(false);
+      setAuthLoading(false);
+      setAuthError(getAuthErrorMessage(error.code, getTranslation(defaultSettings.language)));
     });
-    
+
     return () => {
+      // This counter identifies async account work, rather than a DOM node.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      ++sessionRef.current;
+      firebaseUserRef.current = null;
       cleanupShiftsSubscription();
       unsubscribeAuth();
     };
+  }, [cleanupShiftsSubscription, loadAccountData, resetAccountData]);
+
+  const retryDataLoad = useCallback(() => {
+    if (firebaseUserRef.current) return loadAccountData(firebaseUserRef.current);
+    return Promise.resolve();
+  }, [loadAccountData]);
+
+  const recoverSettingsConflict = useCallback(() => {
+    ++sessionRef.current;
+    cleanupShiftsSubscription();
+    dataReadyRef.current = false;
+    pendingSettingsRef.current = 0;
+    accountWritesRef.current = Promise.resolve();
+    setSettingsSaving(false);
+    setDataError('errorSettingsConflict');
   }, [cleanupShiftsSubscription]);
-  
-  // Load user settings from Firestore
-  const loadSettings = async (userId) => {
+
+  // Queue writes with the session captured at invocation. Old operations cannot
+  // mutate a newly signed-in account, and settings cannot race shift snapshots.
+  const enqueueAccountWrite = useCallback((operation) => {
+    const userId = firebaseUserRef.current?.uid;
+    const session = sessionRef.current;
+    const isCurrent = () => sessionRef.current === session && firebaseUserRef.current?.uid === userId;
+    const requireReady = () => {
+      if (!userId || !isCurrent() || !dataReadyRef.current) throw new Error('errorDataNotReady');
+    };
+
     try {
-      const settingsRef = doc(db, 'users', userId, 'settings', 'preferences');
-      const settingsSnap = await getDoc(settingsRef);
-      
-      if (settingsSnap.exists()) {
-        setSettings({ ...defaultSettings, ...settingsSnap.data() });
-      } else {
-        // Create default settings for new user
-        await setDoc(settingsRef, defaultSettings);
-        setSettings(defaultSettings);
-      }
+      requireReady();
     } catch (error) {
-      console.error('Error loading settings:', error);
+      return Promise.reject(error);
     }
-  };
-  
-  // Subscribe to shifts collection
-  const subscribeToShifts = (userId) => {
-    const shiftsRef = collection(db, 'users', userId, 'shifts');
-    const q = query(shiftsRef, orderBy('date', 'desc'));
-    
-    return onSnapshot(q, (snapshot) => {
-      const shiftsData = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-      setShifts(shiftsData);
-    }, (error) => {
-      console.error('Error subscribing to shifts:', error);
-    });
-  };
-  
-  // Auth functions
-  const login = async (email, password) => {
-    setAuthError(null);
-    setLoading(true);
-    
-    try {
-      const credential = await signInWithEmailAndPassword(auth, email, password);
-      
-      // Update last login time
-      const profileRef = doc(db, 'users', credential.user.uid, 'profile', 'info');
-      await setDoc(profileRef, {
-        email: email,
-        lastLogin: new Date().toISOString()
-      }, { merge: true });
-      
-      // Re-read profile to get name (onAuthStateChanged might fire before setDoc completes)
-      const profileSnap = await getDoc(profileRef);
-      const profileData = profileSnap.exists() ? profileSnap.data() : {};
-      
-      setUser({
-        id: credential.user.uid,
-        email: credential.user.email,
-        name: profileData.name || null
-      });
-    } catch (error) {
-      setAuthError(getAuthErrorMessage(error.code, t));
+
+    const pendingWrite = accountWritesRef.current.then(async () => {
+      requireReady();
+      return operation({ userId, isCurrent, requireReady });
+    }).catch((error) => {
+      if (isCurrent() && error.message === 'errorSettingsConflict') recoverSettingsConflict();
       throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-  
-  const register = async (email, password, name) => {
+    });
+    accountWritesRef.current = pendingWrite.catch(() => {});
+    return pendingWrite;
+  }, [recoverSettingsConflict]);
+
+  // Only authentication failures belong on the login form. Database failures
+  // after successful authentication are shown by the account recovery screen.
+  const runAuthAction = async (authenticate, prepareProfile) => {
+    const action = ++authActionRef.current;
     setAuthError(null);
     setLoading(true);
-    
+    let credential;
     try {
-      const credential = await createUserWithEmailAndPassword(auth, email, password);
-      
-      // Save user profile with email and name
-      const profileRef = doc(db, 'users', credential.user.uid, 'profile', 'info');
-      await setDoc(profileRef, {
-        name: name,
-        email: email,
+      try {
+        credential = await authenticate();
+      } catch (error) {
+        if (authActionRef.current === action && error.code !== 'auth/popup-closed-by-user') {
+          setAuthError(getAuthErrorMessage(error.code, t));
+        }
+        throw error;
+      }
+
+      if (prepareProfile) {
+        const firebaseUser = credential.user;
+        const isCurrent = () => authActionRef.current === action && auth.currentUser?.uid === firebaseUser.uid;
+        if (!isCurrent()) return;
+        try {
+          await prepareProfile(firebaseUser, isCurrent);
+        } catch (error) {
+          if (isCurrent()) {
+            ++sessionRef.current;
+            cleanupShiftsSubscription();
+            dataReadyRef.current = false;
+            setDataLoading(false);
+            setDataError('errorDataLoad');
+            console.error('Error saving account profile:', error);
+          }
+          throw error;
+        }
+      }
+    } finally {
+      if (authActionRef.current === action) setLoading(false);
+    }
+  };
+
+  const login = (email, password) => runAuthAction(() => signInWithEmailAndPassword(auth, email, password));
+
+  const register = (email, password, name) => runAuthAction(
+    () => createUserWithEmailAndPassword(auth, email, password),
+    async (firebaseUser, isCurrent) => {
+      await setDoc(doc(db, 'users', firebaseUser.uid, 'profile', 'info'), {
+        name,
+        email,
         createdAt: new Date().toISOString(),
         lastLogin: new Date().toISOString()
       });
-      
-      // Initialize user document with default settings
-      const settingsRef = doc(db, 'users', credential.user.uid, 'settings', 'preferences');
-      await setDoc(settingsRef, defaultSettings);
-    } catch (error) {
-      setAuthError(getAuthErrorMessage(error.code, t));
-      throw error;
-    } finally {
-      setLoading(false);
+      if (isCurrent()) setUser(current => current?.id === firebaseUser.uid ? { ...current, name } : current);
     }
-  };
-  
-  const loginWithGoogle = async () => {
-    setAuthError(null);
-    setLoading(true);
-    
-    try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const firebaseUser = result.user;
-      
-      // Check if user profile exists
+  );
+
+  const loginWithGoogle = () => runAuthAction(
+    () => signInWithPopup(auth, googleProvider),
+    async (firebaseUser, isCurrent) => {
       const profileRef = doc(db, 'users', firebaseUser.uid, 'profile', 'info');
-      let profileSnap = await getDoc(profileRef);
-      
-      if (!profileSnap.exists()) {
-        // New user - create profile
-        await setDoc(profileRef, {
-          name: firebaseUser.displayName || '',
-          email: firebaseUser.email,
-          photoURL: firebaseUser.photoURL || '',
-          createdAt: new Date().toISOString(),
-          lastLogin: new Date().toISOString()
-        });
-        
-        // Initialize settings
-        const settingsRef = doc(db, 'users', firebaseUser.uid, 'settings', 'preferences');
-        await setDoc(settingsRef, defaultSettings);
-        
-        // Re-read profile
-        profileSnap = await getDoc(profileRef);
-      } else {
-        // Existing user - update last login
-        await setDoc(profileRef, {
-          lastLogin: new Date().toISOString()
-        }, { merge: true });
-      }
-      
-      // Set user with profile data
-      const profileData = profileSnap.exists() ? profileSnap.data() : {};
-      setUser({
-        id: firebaseUser.uid,
+      const profileSnap = await getDoc(profileRef);
+      if (!isCurrent()) return;
+      const profileData = profileSnap.exists() ? profileSnap.data() : {
+        name: firebaseUser.displayName || '',
         email: firebaseUser.email,
+        photoURL: firebaseUser.photoURL || '',
+        createdAt: new Date().toISOString()
+      };
+      await setDoc(profileRef, { ...profileData, lastLogin: new Date().toISOString() }, { merge: true });
+      if (isCurrent()) setUser(current => current?.id === firebaseUser.uid ? {
+        ...current,
         name: profileData.name || firebaseUser.displayName || null
-      });
-    } catch (error) {
-      // Handle popup closed by user
-      if (error.code !== 'auth/popup-closed-by-user') {
-        setAuthError(getAuthErrorMessage(error.code, t));
-      }
-      throw error;
-    } finally {
-      setLoading(false);
+      } : current);
     }
-  };
-  
+  );
+
   const logout = async () => {
     try {
-      cleanupShiftsSubscription();
-      await signOut(auth);
+      await runAuthAction(() => signOut(auth));
     } catch (error) {
+      // Keep the active subscription intact if Firebase could not sign out.
+      if (firebaseUserRef.current) setDataError('errorLogout');
       console.error('Error signing out:', error);
     }
   };
-  
-  const resetPassword = async (email) => {
-    setAuthError(null);
-    setLoading(true);
-    
-    try {
-      await sendPasswordResetEmail(auth, email);
-    } catch (error) {
-      setAuthError(getAuthErrorMessage(error.code, t));
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-  
-  // Settings functions
-  const updateSettings = useCallback(async (newSettings) => {
-    if (!user) return;
+  const resetPassword = (email) => runAuthAction(() => sendPasswordResetEmail(auth, email));
 
-    const requestId = settingsRequestIdRef.current + 1;
-    const previousValues = Object.keys(newSettings).reduce((acc, key) => {
-      acc[key] = settings[key];
-      return acc;
-    }, {});
-    const mergedSettings = { ...settings, ...newSettings };
-    settingsRequestIdRef.current = requestId;
+  const updateSettings = useCallback((newSettings) => {
+    const session = sessionRef.current;
+    const isCurrent = () => sessionRef.current === session;
+    if (!firebaseUserRef.current || !dataReadyRef.current) {
+      setSettingsSaveError(getTranslation(committedSettingsRef.current.language).errorDataNotReady);
+      return Promise.reject(new Error('errorDataNotReady'));
+    }
+
+    pendingSettingsRef.current += 1;
     setSettingsSaving(true);
     setSettingsSaveError('');
-    setSettings(mergedSettings);
 
-    try {
-      const settingsRef = doc(db, 'users', user.id, 'settings', 'preferences');
-      await updateDoc(settingsRef, newSettings);
-      if (settingsRequestIdRef.current === requestId) {
+    return enqueueAccountWrite(async ({ userId, isCurrent: isCurrentUser, requireReady }) => {
+      setSettingsSaveError('');
+      const previousSettings = committedSettingsRef.current;
+      const settingsPatch = mergeSettingsPatch(previousSettings, newSettings);
+      const mergedSettings = { ...previousSettings, ...settingsPatch };
+      const paySettingsChanged = hasPaySettingsChanged(previousSettings, mergedSettings);
+      if (paySettingsChanged && !arePaySettingsValid(mergedSettings)) {
+        throw new Error('errorSettingsInvalid');
+      }
+
+      if (paySettingsChanged) {
+        await pinLegacyShiftPaySettings({ db, userId, settings: previousSettings, isCurrent: isCurrentUser });
+        requireReady();
+        // The acknowledged batch can precede the listener's next React render.
+        setShifts(current => current.map(shift => shift.paySettings ? shift : {
+          ...shift,
+          paySettings: getShiftPaySettings(shift, previousSettings)
+        }));
+      }
+
+      // Financial preferences become visible only after legacy history is pinned.
+      setSettings(mergedSettings);
+      try {
+        if (paySettingsChanged) {
+          await updateFinancialSettings({ db, userId, settings: previousSettings, newSettings: settingsPatch, isCurrent: isCurrentUser });
+        } else {
+          await updateDoc(doc(db, 'users', userId, 'settings', 'preferences'), settingsPatch);
+        }
+      } catch (error) {
+        if (isCurrentUser()) setSettings(previousSettings);
+        throw error;
+      }
+      if (isCurrentUser()) {
+        committedSettingsRef.current = mergedSettings;
         setSettingsLastSavedAt(Date.now());
       }
-    } catch (error) {
-      setSettings((currentSettings) => {
-        const nextSettings = { ...currentSettings };
-
-        Object.entries(newSettings).forEach(([key, value]) => {
-          if (nextSettings[key] === value) {
-            nextSettings[key] = previousValues[key];
-          }
-        });
-
-        return nextSettings;
-      });
-
-      if (settingsRequestIdRef.current === requestId) {
-        setSettingsSaveError(t.errorSettingsSave || t.errorGeneric || 'Could not save settings');
+    }).catch((error) => {
+      if (isCurrent()) {
+        const translation = getTranslation(committedSettingsRef.current.language);
+        setSettingsSaveError(error.message === 'errorSettingsInvalid'
+          ? translation.errorSettingsInvalid
+          : translation.errorSettingsSave || translation.errorGeneric);
+        console.error('Error updating settings:', error);
       }
-
-      console.error('Error updating settings:', error);
       throw error;
-    } finally {
-      if (settingsRequestIdRef.current === requestId) {
-        setSettingsSaving(false);
+    }).finally(() => {
+      if (isCurrent()) {
+        pendingSettingsRef.current -= 1;
+        setSettingsSaving(pendingSettingsRef.current > 0);
       }
-    }
-  }, [user, settings, t]);
-  
-  // Shift functions
-  const addShift = async (shiftData) => {
-    if (!user) return;
-    
-    try {
-      const shiftsRef = collection(db, 'users', user.id, 'shifts');
-      const docRef = await addDoc(shiftsRef, {
-        ...shiftData,
-        hourlyRate: settings.hourlyRate,
-        createdAt: new Date().toISOString()
-      });
+    });
+  }, [enqueueAccountWrite]);
+
+  const addShift = (shiftData) => {
+    // Capture the preview's conditions now, before waiting for earlier writes.
+    const shiftRecord = createShiftRecord(shiftData, committedSettingsRef.current);
+    return enqueueAccountWrite(async ({ userId }) => {
+      const docRef = await addDoc(collection(db, 'users', userId, 'shifts'), shiftRecord);
       return docRef.id;
-    } catch (error) {
-      console.error('Error adding shift:', error);
-      throw error;
-    }
+    });
   };
-  
-  const updateShift = async (shiftId, shiftData) => {
-    if (!user) return;
-    
-    try {
-      const shiftRef = doc(db, 'users', user.id, 'shifts', shiftId);
-      await updateDoc(shiftRef, {
-        ...shiftData,
-        updatedAt: new Date().toISOString()
-      });
-    } catch (error) {
-      console.error('Error updating shift:', error);
-      throw error;
-    }
-  };
-  
-  const deleteShift = async (shiftId) => {
-    if (!user) return;
-    
-    try {
-      const shiftRef = doc(db, 'users', user.id, 'shifts', shiftId);
-      await deleteDoc(shiftRef);
-    } catch (error) {
-      console.error('Error deleting shift:', error);
-      throw error;
-    }
-  };
-  
-  // Update user profile
-  const updateProfile = async (profileData) => {
-    if (!user) return;
-    
-    try {
-      const profileRef = doc(db, 'users', user.id, 'profile', 'info');
-      await setDoc(profileRef, profileData, { merge: true });
-      
-      // Update local user state
-      setUser(prev => ({ ...prev, ...profileData }));
-    } catch (error) {
-      console.error('Error updating profile:', error);
-      throw error;
-    }
-  };
-  
-  // Context value
-  const value = useMemo(() => ({
-    // Auth
-    user,
-    authLoading,
-    authError,
-    setAuthError,
-    login,
-    loginWithGoogle,
-    register,
-    logout,
-    resetPassword,
-    updateProfile,
 
-    // Settings
-    settings,
-    updateSettings,
-    settingsSaving,
-    settingsSaveError,
-    settingsLastSavedAt,
+  const updateShift = (shiftId, shiftData) => enqueueAccountWrite(({ userId, isCurrent }) => updateShiftRecord({
+    db, userId, shiftId, shiftData, settings: committedSettingsRef.current, isCurrent
+  }));
 
-    // Shifts
-    shifts,
-    addShift,
-    updateShift,
-    deleteShift,
+  const deleteShift = (shiftId) => enqueueAccountWrite(async ({ userId }) => {
+    await deleteDoc(doc(db, 'users', userId, 'shifts', shiftId));
+  });
 
-    // Loading
-    loading,
+  const updateProfile = (profileData) => enqueueAccountWrite(async ({ userId, isCurrent }) => {
+    await setDoc(doc(db, 'users', userId, 'profile', 'info'), profileData, { merge: true });
+    if (isCurrent()) setUser(current => current?.id === userId ? { ...current, ...profileData } : current);
+  });
 
-    // Translations
-    t,
-    rtl
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [user, authLoading, authError, settings, updateSettings, settingsSaving, settingsSaveError, settingsLastSavedAt, shifts, loading, t, rtl]);
-  
   return (
-    <AppContext.Provider value={value}>
+    <AppContext.Provider value={{
+      user,
+      authLoading,
+      authError,
+      setAuthError,
+      login,
+      loginWithGoogle,
+      register,
+      logout,
+      resetPassword,
+      updateProfile,
+      settings,
+      updateSettings,
+      settingsSaving,
+      settingsSaveError,
+      settingsLastSavedAt,
+      shifts,
+      addShift,
+      updateShift,
+      deleteShift,
+      loading,
+      dataLoading,
+      dataError,
+      retryDataLoad,
+      t,
+      rtl
+    }}>
       {children}
     </AppContext.Provider>
   );
 };
 
-// Helper function to get auth error messages
 const getAuthErrorMessage = (errorCode, t) => {
   switch (errorCode) {
-    case 'auth/invalid-email':
-      return t.errorInvalidEmail;
-    case 'auth/user-not-found':
-      return t.errorUserNotFound;
-    case 'auth/wrong-password':
-      return t.errorWrongPassword;
-    case 'auth/email-already-in-use':
-      return t.errorEmailInUse;
-    case 'auth/weak-password':
-      return t.errorPasswordWeak;
-    default:
-      return t.errorGeneric;
+    case 'auth/invalid-email': return t.errorInvalidEmail;
+    case 'auth/user-not-found': return t.errorUserNotFound;
+    case 'auth/wrong-password': return t.errorWrongPassword;
+    case 'auth/email-already-in-use': return t.errorEmailInUse;
+    case 'auth/weak-password': return t.errorPasswordWeak;
+    default: return t.errorGeneric;
   }
 };
 

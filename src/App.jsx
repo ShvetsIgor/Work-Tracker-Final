@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useState, useEffect } from 'react';
 import { useApp } from '@/context/AppContext';
-import { FullScreenLoader } from '@/components/ui';
+import { Button, FullScreenLoader } from '@/components/ui';
 import Header from '@/components/Header';
 import Navigation from '@/components/Navigation';
 import ShiftsScreen from '@/components/ShiftsScreen';
@@ -11,7 +11,7 @@ const StatisticsScreen = lazy(() => import('@/components/StatisticsScreen'));
 const AccountScreen = lazy(() => import('@/components/AccountScreen'));
 
 const App = () => {
-  const { user, authLoading, rtl, settings } = useApp();
+  const { user, authLoading, rtl, settings, t, dataLoading, dataError, retryDataLoad, logout } = useApp();
   const [activeTab, setActiveTab] = useState('shifts');
   const [accountSection, setAccountSection] = useState('profile');
   
@@ -86,6 +86,11 @@ const App = () => {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [activeTab]);
+
+  useEffect(() => {
+    document.documentElement.lang = settings.language || 'ru';
+    document.documentElement.dir = rtl ? 'rtl' : 'ltr';
+  }, [settings.language, rtl]);
   
   // Show loading while checking auth
   if (authLoading) {
@@ -100,6 +105,23 @@ const App = () => {
       </Suspense>
     );
   }
+
+  if (dataError) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center p-6 theme-bg-primary" dir={rtl ? 'rtl' : 'ltr'}>
+        <div className="w-full max-w-md rounded-2xl p-6 theme-bg-card">
+          <h1 className="mb-3 text-xl font-bold theme-text-primary">{t.error}</h1>
+          <p role="alert" className="mb-5 theme-text-secondary">{t[dataError] || t.errorDataLoad}</p>
+          <div className="flex flex-wrap gap-3">
+            <Button onClick={retryDataLoad}>{t.retry}</Button>
+            <Button variant="secondary" onClick={logout}>{t.logout}</Button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (dataLoading) return <FullScreenLoader />;
   
   const isDark = settings.theme !== 'light';
   const secondaryScreenFallback = (
@@ -146,7 +168,7 @@ const App = () => {
         )}
         {activeTab === 'account' && (
           <Suspense fallback={secondaryScreenFallback}>
-            <AccountScreen initialSection={accountSection} />
+            <AccountScreen activeSection={accountSection} onSectionChange={setAccountSection} />
           </Suspense>
         )}
       </main>

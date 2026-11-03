@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId } from 'react';
 import { X } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 
@@ -11,7 +11,8 @@ const Modal = ({
   size = 'md',
   showClose = true 
 }) => {
-  const { rtl, settings } = useApp();
+  const { rtl, settings, t } = useApp();
+  const titleId = useId();
   const isDark = settings?.theme !== 'light';
   
   // Handle escape key
@@ -54,6 +55,9 @@ const Modal = ({
       
       {/* Modal */}
       <div 
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
         className={`
           relative w-full ${sizes[size]} 
           ${isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}
@@ -67,10 +71,11 @@ const Modal = ({
         {(title || showClose) && (
           <div className={`flex items-center justify-between px-6 py-4 border-b ${isDark ? 'border-slate-700' : 'border-slate-200'}`}>
             {title && (
-              <h2 className="text-xl font-bold theme-text-primary">{title}</h2>
+              <h2 id={titleId} className="text-xl font-bold theme-text-primary">{title}</h2>
             )}
             {showClose && (
               <button
+                aria-label={t.close}
                 onClick={onClose}
                 className={`p-1 rounded-lg transition-colors ${isDark ? 'text-slate-400 hover:text-white hover:bg-slate-700/50' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'}`}
               >

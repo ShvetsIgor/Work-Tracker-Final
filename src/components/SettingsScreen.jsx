@@ -26,6 +26,48 @@ const SettingRow = ({ children, noBorder = false }) => (
   </div>
 );
 
+const NumericSettingInput = ({ value, onCommit, min = 0, max, integer = false, errorMessage, ...props }) => {
+  const [draft, setDraft] = useState(null);
+  const [invalid, setInvalid] = useState(false);
+
+  const commit = async () => {
+    if (draft === null) return;
+    const number = Number(draft);
+    if (draft.trim() === '' || !Number.isFinite(number) || number < min
+      || (max !== undefined && number > max) || (integer && !Number.isInteger(number))) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    if (number !== value) await onCommit(number);
+    setDraft(current => current === draft ? null : current);
+  };
+
+  return (
+    <Input
+      type="number"
+      value={draft ?? value}
+      min={min}
+      max={max}
+      step={integer ? '1' : 'any'}
+      onChange={(event) => {
+        setDraft(event.target.value);
+        setInvalid(false);
+      }}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
+      }}
+      error={invalid ? errorMessage : undefined}
+      containerClassName="max-w-40"
+      {...props}
+    />
+  );
+};
+
 const CollapsibleSection = ({ title, icon: Icon, iconColor, children, defaultOpen = false }) => {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const { settings } = useApp();
@@ -150,10 +192,7 @@ const SettingsScreen = ({ embedded = false }) => {
   const handleFieldToggle = async (field, value) => {
     try {
       await updateSettings({
-        enabledFields: {
-          ...settings.enabledFields,
-          [field]: value
-        }
+        enabledFields: { [field]: value }
       });
     } catch {
       // Error state is reflected via save status badge.
@@ -163,10 +202,7 @@ const SettingsScreen = ({ embedded = false }) => {
   const handleStatisticsFieldToggle = async (field, value) => {
     try {
       await updateSettings({
-        statisticsFields: {
-          ...(settings.statisticsFields || {}),
-          [field]: value
-        }
+        statisticsFields: { [field]: value }
       });
     } catch {
       // Error state is reflected via save status badge.
@@ -289,6 +325,7 @@ const SettingsScreen = ({ embedded = false }) => {
           <Briefcase className="w-5 h-5 theme-income-soft-text" />
           {t.workType}
         </h3>
+        <p className="mb-3 text-xs theme-text-muted">{t.paySettingsFutureOnly}</p>
 
         <SettingRow>
           <div className="flex justify-between items-center">
@@ -308,10 +345,11 @@ const SettingsScreen = ({ embedded = false }) => {
               <div className="flex justify-between items-center">
                 <span className="theme-text-secondary">{t.hourlyRate}</span>
                 <div className="flex items-center gap-2">
-                  <Input
-                    type="number"
+                  <NumericSettingInput
                     value={settings.hourlyRate}
-                    onChange={(e) => handleChange('hourlyRate', parseFloat(e.target.value) || 0)}
+                    onCommit={(value) => handleChange('hourlyRate', value)}
+                    aria-label={t.hourlyRate}
+                    errorMessage={t.errorRateInvalid}
                     className="w-24 text-right"
                   />
                   <span className="theme-text-muted">
@@ -358,10 +396,13 @@ const SettingsScreen = ({ embedded = false }) => {
                 <Utensils className="w-4 h-4" />
                 {t.lunchDuration}
               </span>
-              <Input
-                type="number"
+              <NumericSettingInput
                 value={settings.lunchDuration}
-                onChange={(e) => handleChange('lunchDuration', parseInt(e.target.value, 10) || 0)}
+                onCommit={(value) => handleChange('lunchDuration', value)}
+                max={1440}
+                integer
+                aria-label={t.lunchDuration}
+                errorMessage={t.errorLunchInvalid}
                 className="w-20 text-right"
               />
             </div>
@@ -375,12 +416,12 @@ const SettingsScreen = ({ embedded = false }) => {
               {t.tipsCardPercent}
             </span>
             <div className="flex items-center gap-2">
-              <Input
-                type="number"
+              <NumericSettingInput
                 value={settings.tipsCardPercent}
-                onChange={(e) => handleChange('tipsCardPercent', parseFloat(e.target.value) || 0)}
-                min="0"
-                max="100"
+                onCommit={(value) => handleChange('tipsCardPercent', value)}
+                max={100}
+                aria-label={t.tipsCardPercent}
+                errorMessage={t.errorPercentInvalid}
                 className="w-20 text-right"
               />
               <span className="theme-text-muted">%</span>

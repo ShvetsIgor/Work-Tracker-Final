@@ -1,3 +1,43 @@
+import { parseISO } from 'date-fns';
+import { defaultSettings } from '@/config/defaults';
+
+const paySettingFields = [
+  'workType',
+  'hourlyRate',
+  'enableOvertime',
+  'fridayOvertime',
+  'unpaidLunch',
+  'lunchDuration',
+  'tipsCardPercent'
+];
+
+/**
+ * Keep only the payment rules that need to remain fixed for a saved shift.
+ */
+export const createPaySettings = (settings) => Object.fromEntries(
+  paySettingFields.map(key => [key, settings?.[key] ?? defaultSettings[key]])
+);
+
+/**
+ * Older shifts use current settings, retaining any rate saved on the shift.
+ * A payment snapshot takes precedence over both fallbacks.
+ */
+export const getShiftPaySettings = (shift, settings) => {
+  const paySettings = createPaySettings(settings);
+
+  if (shift.hourlyRate != null) {
+    paySettings.hourlyRate = shift.hourlyRate;
+  }
+
+  paySettingFields.forEach(key => {
+    if (shift.paySettings?.[key] != null) {
+      paySettings[key] = shift.paySettings[key];
+    }
+  });
+
+  return paySettings;
+};
+
 /**
  * Calculate earnings based on work time and settings
  * Supports overtime calculation according to Israeli labor law:
@@ -32,7 +72,7 @@ export const calculateEarnings = (totalMinutes, settings, shiftDate = null) => {
   // Check if it's Friday (day 5) and friday overtime is enabled
   let useFridayRules = false;
   if (shiftDate && fridayOvertime) {
-    const date = new Date(shiftDate);
+    const date = typeof shiftDate === 'string' ? parseISO(shiftDate) : shiftDate;
     useFridayRules = date.getDay() === 5;
   }
   
@@ -67,19 +107,25 @@ export const calculateEarnings = (totalMinutes, settings, shiftDate = null) => {
  */
 export const calculateNetTipsCard = (tipsCard, tipsCardPercent) => {
   if (!tipsCard || tipsCard <= 0) return 0;
-  const deduction = (tipsCardPercent || 0) / 100;
+  const deduction = Math.min(100, Math.max(0, Number(tipsCardPercent) || 0)) / 100;
   return tipsCard * (1 - deduction);
+};
+
+/**
+ * Calculate card tips using the deduction saved with the shift.
+ */
+export const calculateShiftNetTipsCard = (shift, settings) => {
+  const paySettings = getShiftPaySettings(shift, settings);
+  return calculateNetTipsCard(shift.tipsCard, paySettings.tipsCardPercent);
 };
 
 /**
  * Calculate the base earnings for a single shift based on work type
  */
 export const calculateShiftBaseEarnings = (shift, settings) => {
-  const isHourly = settings.workType !== 'pieceWork';
+  const effectiveSettings = getShiftPaySettings(shift, settings);
+  const isHourly = effectiveSettings.workType !== 'pieceWork';
   if (!isHourly) return shift.earnedAmount || 0;
-  const effectiveSettings = shift.hourlyRate
-    ? { ...settings, hourlyRate: shift.hourlyRate }
-    : settings;
   return calculateEarnings(shift.totalMinutes, effectiveSettings, shift.date);
 };
 
@@ -98,7 +144,7 @@ export const calculateShiftNetIncome = (shift, settings) => {
   const earnings = calculateShiftBaseEarnings(shift, settings);
   
   const tipsCash = shift.tipsCash || 0;
-  const netTipsCard = calculateNetTipsCard(shift.tipsCard, settings.tipsCardPercent);
+  const netTipsCard = calculateShiftNetTipsCard(shift, settings);
   const bonus = shift.bonus || 0;
   const expenses = calculateTotalExpenses(shift.expenses);
   
@@ -109,8 +155,6 @@ export const calculateShiftNetIncome = (shift, settings) => {
  * Calculate statistics for a list of shifts
  */
 export const calculateStatistics = (shifts, settings) => {
-  const isHourly = settings.workType !== 'pieceWork';
-  
   if (!shifts || shifts.length === 0) {
     return {
       shiftsCount: 0,
@@ -160,7 +204,7 @@ export const calculateStatistics = (shifts, settings) => {
     // Tips
     stats.totalTipsCash += shift.tipsCash || 0;
     stats.totalTipsCardGross += shift.tipsCard || 0;
-    stats.totalTipsCard += calculateNetTipsCard(shift.tipsCard, settings.tipsCardPercent);
+    stats.totalTipsCard += calculateShiftNetTipsCard(shift, settings);
     
     // Bonus
     stats.totalBonus += shift.bonus || 0;

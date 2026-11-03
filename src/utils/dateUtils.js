@@ -128,6 +128,21 @@ export const parseTimeToMinutes = (timeStr) => {
   return (hours || 0) * 60 + (minutes || 0);
 };
 
+/** Calculate paid shift input time; disabled breaks never affect the result. */
+export const calculateShiftMinutes = ({
+  timeMode, startTime, endTime, hours, minutes, hasBreak, breakMinutes
+}) => {
+  if (timeMode !== 'range') {
+    return (Number.parseInt(hours, 10) || 0) * 60 + (Number.parseInt(minutes, 10) || 0);
+  }
+  if (!startTime || !endTime) return 0;
+
+  let duration = parseTimeToMinutes(endTime) - parseTimeToMinutes(startTime);
+  if (duration < 0) duration += 24 * 60;
+  const breakDuration = hasBreak ? Math.max(0, Number.parseInt(breakMinutes, 10) || 0) : 0;
+  return Math.max(0, duration - breakDuration);
+};
+
 /**
  * Calculate break duration in minutes
  */
