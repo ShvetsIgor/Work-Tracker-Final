@@ -72,7 +72,7 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
       <button
         type="button"
         onClick={onExpand}
-        className={`flex w-full items-center gap-3 px-3 py-3 text-left transition-colors lg:hidden ${
+        className={`flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left transition-colors max-[360px]:gap-1.5 max-[360px]:px-2 lg:hidden ${
           !isLast ? (isDark ? 'border-b border-white/[0.04]' : 'border-b border-slate-200/70') : ''
         } ${
           isExpanded
@@ -80,7 +80,7 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
             : (isDark ? 'hover:bg-white/[0.02]' : 'hover:bg-slate-50/70')
         }`}
       >
-        <div className="flex w-10 shrink-0 flex-col items-center leading-none">
+        <div className="flex w-8 shrink-0 flex-col items-center leading-none max-[360px]:w-6">
           <div className="theme-text-primary text-lg font-bold tabular-nums">
             {dayNumber}
           </div>
@@ -89,8 +89,8 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
           </div>
         </div>
 
-        <div className="grid min-w-0 flex-1 grid-cols-[40px_minmax(0,1fr)_48px_64px] items-baseline gap-y-1">
-          <div className="col-span-3 row-start-1 flex min-w-0 items-baseline gap-1.5 text-sm font-medium theme-text-primary">
+        <div className="grid min-w-0 flex-1 grid-cols-[32px_minmax(0,1fr)_40px_minmax(64px,max-content)] items-baseline gap-y-0.5 max-[360px]:grid-cols-[28px_minmax(0,1fr)_max-content_minmax(64px,max-content)]">
+          <div className="col-span-3 row-start-1 flex min-w-0 items-baseline gap-1.5 text-sm font-medium theme-text-primary max-[360px]:gap-1 max-[360px]:text-xs">
             {shift.timeMode === 'range' && shift.startTime && shift.endTime ? (
               <>
                 <span className="tabular-nums">{shift.startTime}</span>
@@ -101,12 +101,12 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
               <span className="tabular-nums">{formatTime(shift.totalMinutes)}</span>
             )}
             {isToday(shift.date) && (
-              <span className="ml-1 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
+              <span className="ml-1 shrink-0 whitespace-nowrap rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)] max-[360px]:ml-0 max-[360px]:px-1 max-[360px]:text-[9px]">
                 {t.today}
               </span>
             )}
           </div>
-          <div title={t.netIncome} className="col-start-4 row-start-1 text-right text-sm font-bold tabular-nums theme-text-primary">
+          <div title={t.netIncome} className="col-start-4 row-start-1 whitespace-nowrap text-right text-sm font-bold tabular-nums theme-text-primary">
             {formatCurrency(netIncome, settings.currency)}
           </div>
 
@@ -115,7 +115,7 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
           </div>
 
           {tipsTotal > 0 && (
-            <div className="col-start-2 row-start-2 min-w-0 truncate px-1 text-[11px] theme-text-muted">
+            <div className="col-start-2 row-start-2 min-w-0 truncate px-1 text-[11px] theme-text-muted max-[360px]:px-0 max-[360px]:text-[10px]">
               {(t.tips || 'tips').toLowerCase()}{' '}
               <span className="font-medium tabular-nums">
                 {formatCurrency(tipsTotal, settings.currency)}
@@ -130,7 +130,7 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
           )}
 
           {totalExpenses > 0 && (
-            <div className="col-start-4 row-start-2 text-right text-[11px] font-medium tabular-nums theme-danger-text">
+            <div className="col-start-4 row-start-2 whitespace-nowrap text-right text-[11px] font-medium tabular-nums theme-danger-text">
               −{formatCurrency(totalExpenses, settings.currency)}
             </div>
           )}
@@ -141,7 +141,7 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
 
       <div
         onClick={onExpand}
-        className={`hidden items-center justify-between rounded-lg p-2.5 cursor-pointer transition-all lg:flex ${
+        className={`hidden items-center justify-between rounded-lg px-2.5 py-2 cursor-pointer transition-all lg:flex ${
           isDark
             ? 'bg-white/[0.03] hover:bg-white/[0.05]'
             : 'bg-white/80 hover:bg-slate-50'
@@ -157,7 +157,7 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
           </div>
         </div>
         <div className="flex items-center gap-2.5">
-          <div title={t.netIncome} className="text-sm font-bold theme-income-text">
+          <div title={t.netIncome} className="whitespace-nowrap text-sm font-bold theme-income-text">
             {formatCurrency(netIncome, settings.currency)}
           </div>
           {isExpanded ? (

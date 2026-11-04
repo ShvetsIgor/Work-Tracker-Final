@@ -34,6 +34,7 @@ export const defaultSettings = {
 
 export const expenseTypes = [
   { id: 'fuel', icon: '⛽' },
+  { id: 'charging', icon: '⚡' },
   { id: 'tireRepair', icon: '🛞' },
   { id: 'carRepair', icon: '🔧' },
   { id: 'parking', icon: '🅿️' },

@@ -14,7 +14,7 @@ export const formatCurrency = (amount, currencyCode = 'ILS') => {
   // Round to whole number if no decimals needed
   const formatted = value % 1 === 0 ? Math.round(value) : value.toFixed(2);
   
-  return `${currency.symbol} ${formatted}`;
+  return `${currency.symbol}\u00a0${formatted}`;
 };
 
 /**

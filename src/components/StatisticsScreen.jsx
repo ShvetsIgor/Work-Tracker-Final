@@ -19,15 +19,18 @@ const getEnabledFieldsForShifts = (shifts, configuredFields = {}) => ({
   expenses: configuredFields.expenses !== false || shifts.some(shift => calculateTotalExpenses(shift.expenses) > 0)
 });
 
-const StatCard = ({ icon: Icon, label, value, color = 'theme-text-primary', subValue }) => (
+const StatCard = ({ icon: Icon, label, value, valueSecondLine, color = 'theme-text-primary', subValue }) => (
   <Card className="h-full p-3">
     <div className="flex h-full flex-col justify-center">
       <div className="mb-1 flex items-center gap-1.5">
         {Icon && <Icon className={`h-3.5 w-3.5 ${color}`} />}
         <span className="theme-text-muted text-[11px] uppercase tracking-[0.14em]">{label}</span>
       </div>
-      <div className={`text-base font-bold tracking-tight ${color}`}>
-        {value}
+      <div dir={valueSecondLine ? 'ltr' : undefined} className={`text-base font-bold tracking-tight ${color}`}>
+        <div className={valueSecondLine ? 'whitespace-nowrap' : undefined}>{value}</div>
+        {valueSecondLine && (
+          <div className="whitespace-nowrap leading-tight">→ {valueSecondLine}</div>
+        )}
       </div>
       {subValue && (
         <div className="theme-text-muted mt-1 text-xs">{subValue}</div>
@@ -84,14 +87,14 @@ const MobileMiniStat = ({
   }`}>
     <div className="theme-text-muted mb-1 truncate text-[11px]">{label}</div>
     <div className="flex min-w-0 items-baseline gap-1">
-      <div className={`min-w-0 font-bold leading-tight tabular-nums ${
-        subValue ? 'text-sm' : 'text-base'
+      <div dir={valueSecondLine ? 'ltr' : undefined} className={`min-w-0 font-bold leading-tight tabular-nums ${
+        valueSecondLine ? 'text-sm max-[360px]:text-xs' : subValue ? 'text-sm' : 'text-base'
       } ${color}`}>
         <div className={valueSecondLine ? 'whitespace-nowrap' : 'truncate'}>
           {value}
         </div>
         {valueSecondLine && (
-          <div className="mt-0.5 whitespace-nowrap">{valueSecondLine}</div>
+          <div className="whitespace-nowrap">→ {valueSecondLine}</div>
         )}
       </div>
       {suffix && <span className="theme-text-muted shrink-0 text-[11px]">{suffix}</span>}
@@ -107,7 +110,6 @@ const MobileBarChart = ({ data, max, isDark, currency, label, language }) => {
 
   return (
     <div className="mt-4">
-      <div className="theme-text-muted mb-2 text-[11px]">{label}</div>
       <div className="overflow-x-auto pb-1" tabIndex={0} role="region" aria-label={label}>
         <div style={{ minWidth: data.length * 38 }}>
           <div className="flex h-24 items-end gap-1.5">
@@ -299,7 +301,6 @@ const StatisticsScreen = () => {
     return calculateStatistics(filteredShifts, settings);
   }, [filteredShifts, settings]);
   const hasPieceWorkShifts = filteredShifts.some(shift => getShiftPaySettings(shift, settings).workType === 'pieceWork');
-  const tipsCardDeduction = Math.max(0, stats.totalTipsCardGross - stats.totalTipsCard);
   
   const periodButtons = [
     { id: 'today', label: t.today },
@@ -401,7 +402,7 @@ const StatisticsScreen = () => {
               </div>
               {sf.totalEarnings !== false && (
                 <div className="theme-text-muted mt-1.5 text-xs">
-                  {t.baseEarnings || t.totalEarnings}:{' '}
+                  {t.incomeForHours}:{' '}
                   <span className="theme-text-secondary font-semibold tabular-nums">
                     {formatCurrency(stats.totalEarnings, currency)}
                   </span>
@@ -414,7 +415,7 @@ const StatisticsScreen = () => {
                   max={mobileChartMax}
                   isDark={isDark}
                   currency={currency}
-                  label={t.baseEarnings || t.totalEarnings}
+                  label={t.incomeForHours}
                   language={settings.language}
                 />
               )}
@@ -475,12 +476,10 @@ const StatisticsScreen = () => {
                 cells.push(
                   <MobileMiniStat
                     key="tips-card"
-                    label={t.netTipsCard || t.totalTipsCard}
-                    value={formatCurrency(stats.totalTipsCard, currency)}
+                    label={t.totalTipsCard || t.tipsCard}
+                    value={formatCurrency(stats.totalTipsCardGross, currency)}
+                    valueSecondLine={formatCurrency(stats.totalTipsCard, currency)}
                     color="theme-info-text"
-                    subValue={tipsCardDeduction > 0
-                      ? `${t.deduction}: ${formatCurrency(tipsCardDeduction, currency)}`
-                      : undefined}
                     isDark={isDark}
                   />
                 );
@@ -684,7 +683,7 @@ const StatisticsScreen = () => {
             {sf.totalEarnings !== false && (
               <StatCard 
                 icon={DollarSign} 
-                label={t.baseEarnings || t.totalEarnings}
+                label={t.incomeForHours}
                 value={formatCurrency(stats.totalEarnings, currency)} 
                 color="theme-income-text" 
               />
@@ -720,10 +719,10 @@ const StatisticsScreen = () => {
             {sf.tipsCard !== false && enabledFields.tipsCard && stats.totalTipsCardGross > 0 && (
               <StatCard 
                 icon={CreditCard} 
-                label={t.netTipsCard || t.totalTipsCard}
-                value={formatCurrency(stats.totalTipsCard, currency)}
+                label={t.totalTipsCard || t.tipsCard}
+                value={formatCurrency(stats.totalTipsCardGross, currency)}
+                valueSecondLine={formatCurrency(stats.totalTipsCard, currency)}
                 color="theme-info-text" 
-                subValue={tipsCardDeduction > 0 ? `${t.deduction}: ${formatCurrency(tipsCardDeduction, currency)}` : undefined}
               />
             )}
             
@@ -828,7 +827,7 @@ const StatisticsScreen = () => {
 const EXPORT_COLUMNS = [
   { id: 'date', label: 'date', required: true },
   { id: 'hours', label: 'hours' },
-  { id: 'earnings', label: 'baseEarnings' },
+  { id: 'earnings', label: 'incomeForHours' },
   { id: 'netIncome', label: 'netIncome' },
   { id: 'tipsCash', label: 'tipsCash' },
   { id: 'tipsCard', label: 'netTipsCard' },
@@ -1108,7 +1107,7 @@ const CommentsSection = ({ title, comments, icon, color, isDark, currency, langu
 // Available columns for shifts list
 const SHIFT_COLUMNS = [
   { id: 'hours', label: 'hours', icon: Clock },
-  { id: 'earnings', label: 'baseEarnings', icon: DollarSign },
+  { id: 'earnings', label: 'incomeForHours', icon: DollarSign },
   { id: 'netIncome', label: 'netIncome', icon: DollarSign },
   { id: 'tipsCash', label: 'tipsCash', icon: Banknote },
   { id: 'tipsCard', label: 'netTipsCard', icon: CreditCard },

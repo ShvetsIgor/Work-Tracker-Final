@@ -14,27 +14,31 @@ import {
 
 describe('formatCurrency', () => {
   it('formats whole numbers without decimals', () => {
-    expect(formatCurrency(100, 'ILS')).toBe('₪ 100');
+    expect(formatCurrency(100, 'ILS')).toBe('₪\u00a0100');
   });
 
   it('formats decimal amounts with two decimal places', () => {
-    expect(formatCurrency(99.5, 'ILS')).toBe('₪ 99.50');
+    expect(formatCurrency(99.5, 'ILS')).toBe('₪\u00a099.50');
+  });
+
+  it('keeps the currency symbol attached to fractional amounts', () => {
+    expect(formatCurrency(392.33, 'ILS')).toBe('₪\u00a0392.33');
   });
 
   it('formats USD correctly', () => {
-    expect(formatCurrency(50, 'USD')).toBe('$ 50');
+    expect(formatCurrency(50, 'USD')).toBe('$\u00a050');
   });
 
   it('formats EUR correctly', () => {
-    expect(formatCurrency(200, 'EUR')).toBe('€ 200');
+    expect(formatCurrency(200, 'EUR')).toBe('€\u00a0200');
   });
 
   it('handles zero', () => {
-    expect(formatCurrency(0, 'ILS')).toBe('₪ 0');
+    expect(formatCurrency(0, 'ILS')).toBe('₪\u00a00');
   });
 
   it('handles string input', () => {
-    expect(formatCurrency('150', 'ILS')).toBe('₪ 150');
+    expect(formatCurrency('150', 'ILS')).toBe('₪\u00a0150');
   });
 
   it('handles unknown currency code', () => {
@@ -42,25 +46,25 @@ describe('formatCurrency', () => {
   });
 
   it('defaults to ILS when no currency provided', () => {
-    expect(formatCurrency(100)).toBe('₪ 100');
+    expect(formatCurrency(100)).toBe('₪\u00a0100');
   });
 });
 
 describe('formatCurrencyWithSign', () => {
   it('shows no sign for positive values by default', () => {
-    expect(formatCurrencyWithSign(100, 'ILS')).toBe('₪ 100');
+    expect(formatCurrencyWithSign(100, 'ILS')).toBe('₪\u00a0100');
   });
 
   it('shows + sign when showPositive is true', () => {
-    expect(formatCurrencyWithSign(100, 'ILS', true)).toBe('+₪ 100');
+    expect(formatCurrencyWithSign(100, 'ILS', true)).toBe('+₪\u00a0100');
   });
 
   it('shows - sign for negative values', () => {
-    expect(formatCurrencyWithSign(-50, 'ILS')).toBe('-₪ 50');
+    expect(formatCurrencyWithSign(-50, 'ILS')).toBe('-₪\u00a050');
   });
 
   it('handles zero', () => {
-    expect(formatCurrencyWithSign(0, 'ILS', true)).toBe('₪ 0');
+    expect(formatCurrencyWithSign(0, 'ILS', true)).toBe('₪\u00a00');
   });
 });
 
