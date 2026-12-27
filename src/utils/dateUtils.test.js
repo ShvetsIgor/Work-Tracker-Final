@@ -72,6 +72,31 @@ describe('time helpers', () => {
 });
 
 describe('date range helpers', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('includes the full Monday-to-Sunday week on Sunday', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-27T12:00:00'));
+
+    const { startDate, endDate } = getDateRange('thisWeek');
+    expect(isDateInRange('2026-12-21', startDate, endDate)).toBe(true);
+    expect(isDateInRange('2026-12-27', startDate, endDate)).toBe(true);
+    expect(isDateInRange('2026-12-20', startDate, endDate)).toBe(false);
+    expect(isDateInRange('2026-12-28', startDate, endDate)).toBe(false);
+  });
+
+  it('starts a new week on Monday and excludes the preceding Sunday', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-28T12:00:00'));
+
+    const { startDate, endDate } = getDateRange('thisWeek');
+    expect(isDateInRange('2026-12-28', startDate, endDate)).toBe(true);
+    expect(isDateInRange('2026-12-27', startDate, endDate)).toBe(false);
+    expect(isDateInRange('2026-12-29', startDate, endDate)).toBe(false);
+  });
+
   it('builds a custom range and checks dates within it', () => {
     const { startDate, endDate } = getDateRange('custom', '2026-03-01', '2026-03-31');
 

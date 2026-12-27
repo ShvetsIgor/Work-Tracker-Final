@@ -301,6 +301,7 @@ const StatisticsScreen = () => {
     return calculateStatistics(filteredShifts, settings);
   }, [filteredShifts, settings]);
   const hasPieceWorkShifts = filteredShifts.some(shift => getShiftPaySettings(shift, settings).workType === 'pieceWork');
+  const earningsLabel = hasPieceWorkShifts ? t.baseEarnings : t.incomeForHours;
   
   const periodButtons = [
     { id: 'today', label: t.today },
@@ -402,7 +403,7 @@ const StatisticsScreen = () => {
               </div>
               {sf.totalEarnings !== false && (
                 <div className="theme-text-muted mt-1.5 text-xs">
-                  {t.incomeForHours}:{' '}
+                  {earningsLabel}:{' '}
                   <span className="theme-text-secondary font-semibold tabular-nums">
                     {formatCurrency(stats.totalEarnings, currency)}
                   </span>
@@ -415,7 +416,7 @@ const StatisticsScreen = () => {
                   max={mobileChartMax}
                   isDark={isDark}
                   currency={currency}
-                  label={t.incomeForHours}
+                  label={earningsLabel}
                   language={settings.language}
                 />
               )}
@@ -683,7 +684,7 @@ const StatisticsScreen = () => {
             {sf.totalEarnings !== false && (
               <StatCard 
                 icon={DollarSign} 
-                label={t.incomeForHours}
+                label={earningsLabel}
                 value={formatCurrency(stats.totalEarnings, currency)} 
                 color="theme-income-text" 
               />
@@ -845,7 +846,9 @@ const ExportButton = ({ shifts, settings, t, isDark, dateFrom, dateTo, compact =
   const [selectedFields, setSelectedFields] = useState(['date', 'hours', 'earnings', 'tipsCash', 'tipsCard', 'netIncome']);
   
   // Filter available columns based on settings
-  const availableColumns = EXPORT_COLUMNS.filter(col => {
+  const availableColumns = EXPORT_COLUMNS.map(col => col.id === 'earnings' && hasPieceWorkShifts
+    ? { ...col, label: 'baseEarnings' }
+    : col).filter(col => {
     if (col.id === 'tipsCash') return enabledFields?.tipsCash !== false;
     if (col.id === 'tipsCard') return enabledFields?.tipsCard !== false;
     if (col.id === 'mileage') return enabledFields?.mileage !== false;
@@ -1129,7 +1132,9 @@ const ShiftsList = ({ shifts, settings, t, isDark }) => {
   if (shifts.length === 0) return null;
   
   // Filter available columns based on enabled fields
-  const availableColumns = SHIFT_COLUMNS.filter(col => {
+  const availableColumns = SHIFT_COLUMNS.map(col => col.id === 'earnings' && hasPieceWorkShifts
+    ? { ...col, label: 'baseEarnings' }
+    : col).filter(col => {
     if (col.id === 'tipsCash') return enabledFields?.tipsCash !== false;
     if (col.id === 'tipsCard') return enabledFields?.tipsCard !== false;
     if (col.id === 'mileage') return enabledFields?.mileage !== false;
@@ -1255,7 +1260,7 @@ const ShiftsList = ({ shifts, settings, t, isDark }) => {
                 {t.date || 'Дата'}
               </div>
               {visibleColumns.map(colId => {
-                const col = SHIFT_COLUMNS.find(c => c.id === colId);
+                const col = availableColumns.find(c => c.id === colId);
                 return (
                   <span key={colId} className="min-w-[80px] px-3 py-2 text-right flex-shrink-0">
                     {t[col?.label] || col?.label}

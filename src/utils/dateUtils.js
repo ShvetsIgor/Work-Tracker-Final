@@ -58,7 +58,7 @@ export const getDateRange = (period, customFrom = null, customTo = null) => {
       break;
       
     case 'thisWeek':
-      startDate = startOfWeek(now, { weekStartsOn: 0 });
+      startDate = startOfWeek(now, { weekStartsOn: 1 });
       endDate = endOfDay(now);
       break;
       

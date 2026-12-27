@@ -5,7 +5,7 @@ A mobile-first shift and income tracker for hourly and piece-work jobs with Fire
 Мобильное приложение для учета смен и дохода при почасовой и сдельной работе: с Firebase-авторизацией, расходами, чаевыми и подробной статистикой.
 
 ![React](https://img.shields.io/badge/React-18-blue)
-![Firebase](https://img.shields.io/badge/Firebase-12-orange)
+![Firebase](https://img.shields.io/badge/Firebase-13-orange)
 ![Tailwind](https://img.shields.io/badge/Tailwind-3-teal)
 ![Vite](https://img.shields.io/badge/Vite-6-purple)
 
@@ -18,6 +18,7 @@ A mobile-first shift and income tracker for hourly and piece-work jobs with Fire
 - Support both hourly pay and piece-work income
 - Keep comments and extra details per shift
 - Payment rules are locked per shift: work type, rate, overtime, unpaid lunch, and card-tip deduction. Setting changes apply to new shifts.
+- The shifts screen shows work pay without tips, bonuses, or expenses. Statistics also show net income. Weekly groups and the current-week filter start on Monday.
 
 ### Statistics / Статистика
 - Filter by today, this week, this month, or a custom period
@@ -37,14 +38,14 @@ A mobile-first shift and income tracker for hourly and piece-work jobs with Fire
 
 - React 18
 - Vite 6
-- Firebase Auth + Firestore
+- Firebase 13 Auth + Firestore
 - Tailwind CSS
 - Vitest
 
 ## Getting Started / Начало работы
 
 ### Prerequisites / Требования
-- Node.js 18+
+- Node.js 24.12+
 - npm
 - Firebase project
 
@@ -62,6 +63,8 @@ cd Work-Tracker-Final
 ```bash
 npm install
 ```
+
+The Excel export uses SheetJS CE 0.20.3 from the official SheetJS CDN; installation requires access to `cdn.sheetjs.com` as well as the npm registry.
 
 3. Create a `.env` file in the project root / Создайте файл `.env` в корне проекта:
 
@@ -196,7 +199,7 @@ When shipping a new release, update the cache version in `public/sw.js` so insta
 При новом релизе обновляйте версию кэша в `public/sw.js`, чтобы пользователи PWA получили новую сборку.
 
 ```js
-const CACHE_NAME = 'shifts-v22';
+const CACHE_NAME = 'shifts-v30';
 ```
 
 ## Notes / Примечания

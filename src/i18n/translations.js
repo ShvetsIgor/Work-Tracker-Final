@@ -15,7 +15,7 @@ export const translations = {
     settingsSaved: 'Настройки сохранены',
     paySettingsFutureOnly: 'Изменения условий оплаты применяются к новым сменам. Условия сохранённых смен остаются прежними.',
     netTipsCard: 'Чаевые картой после удержания',
-    incomeForHours: 'Доход за часы',
+    incomeForHours: 'Доход за отработанные часы',
     errorDeleteShift: 'Не удалось удалить смену. Попробуйте ещё раз.',
     errorSaveShiftFailed: 'Не удалось сохранить смену. Проверьте подключение и повторите попытку.',
     errorShiftDateRequired: 'Укажите дату смены.',

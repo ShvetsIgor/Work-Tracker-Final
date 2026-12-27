@@ -7,7 +7,7 @@ import { Button, Card, EmptyState } from '@/components/ui';
 import Modal from '@/components/ui/Modal';
 import { formatDate, isToday, isYesterday } from '@/utils/dateUtils';
 import { getShiftMonths } from '@/utils/shiftMonths';
-import { calculateShiftBaseEarnings, calculateShiftNetTipsCard, getShiftPaySettings, calculateTotalExpenses, calculateShiftNetIncome, calculateStatistics } from '@/utils/calculations';
+import { calculateShiftBaseEarnings, calculateShiftNetTipsCard, getShiftPaySettings, calculateTotalExpenses, calculateStatistics } from '@/utils/calculations';
 import { formatCurrency, formatTime } from '@/utils/formatters';
 
 const ShiftModal = lazy(() => import('@/components/ShiftModal'));
@@ -52,7 +52,10 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
   const isDark = settings.theme !== 'light';
   const netTipsCard = calculateShiftNetTipsCard(shift, settings);
   const totalExpenses = calculateTotalExpenses(shift.expenses);
-  const netIncome = calculateShiftNetIncome(shift, settings);
+  const baseEarnings = calculateShiftBaseEarnings(shift, settings);
+  const incomeLabel = getShiftPaySettings(shift, settings).workType === 'pieceWork'
+    ? t.baseEarnings
+    : t.incomeForHours;
   const shiftDate = parseShiftDate(shift.date);
   const dayNumber = shiftDate.getDate();
   const dayOfWeek = format(shiftDate, 'EEEEEE', {
@@ -106,8 +109,8 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
               </span>
             )}
           </div>
-          <div title={t.netIncome} className="col-start-4 row-start-1 whitespace-nowrap text-right text-sm font-bold tabular-nums theme-text-primary">
-            {formatCurrency(netIncome, settings.currency)}
+          <div title={incomeLabel} className="col-start-4 row-start-1 whitespace-nowrap text-right text-sm font-bold tabular-nums theme-text-primary">
+            {formatCurrency(baseEarnings, settings.currency)}
           </div>
 
           <div className="col-start-1 row-start-2 text-[11px] theme-text-muted">
@@ -157,8 +160,8 @@ const ShiftRow = memo(({ shift, onExpand, isExpanded, settings, t, isLast = fals
           </div>
         </div>
         <div className="flex items-center gap-2.5">
-          <div title={t.netIncome} className="whitespace-nowrap text-sm font-bold theme-income-text">
-            {formatCurrency(netIncome, settings.currency)}
+          <div title={incomeLabel} className="whitespace-nowrap text-sm font-bold theme-income-text">
+            {formatCurrency(baseEarnings, settings.currency)}
           </div>
           {isExpanded ? (
             <ChevronUp className="h-4.5 w-4.5 theme-text-muted" />
@@ -180,7 +183,7 @@ const ShiftDetails = ({ shift, onEdit, onDelete, settings, t }) => {
   const netTipsCard = calculateShiftNetTipsCard(shift, settings);
   const cardTipsDeduction = Math.max(0, (shift.tipsCard || 0) - netTipsCard);
   const totalExpenses = calculateTotalExpenses(shift.expenses);
-  const netIncome = calculateShiftNetIncome(shift, settings);
+  const incomeLabel = isHourly ? t.incomeForHours : t.baseEarnings;
   const isDark = settings.theme !== 'light';
   
   const avgPerHour = !isHourly && shift.totalMinutes > 0 && shift.earnedAmount > 0
@@ -191,12 +194,6 @@ const ShiftDetails = ({ shift, onEdit, onDelete, settings, t }) => {
   const stats = [];
   
   if (!isHourly) {
-    stats.push({
-      icon: DollarSign,
-      label: t.earnedAmount,
-      value: formatCurrency(baseEarnings, settings.currency),
-      color: 'theme-info-text'
-    });
     if (shift.ordersCount > 0) {
       stats.push({ icon: Package, label: t.orders, value: shift.ordersCount, color: 'theme-info-text' });
     }
@@ -221,13 +218,7 @@ const ShiftDetails = ({ shift, onEdit, onDelete, settings, t }) => {
     stats.push({ icon: Gift, label: t.bonus, value: formatCurrency(shift.bonus, settings.currency), color: 'theme-warm-text' });
   }
 
-  const breakdown = [
-    {
-      label: isHourly ? (t.baseEarnings || t.earnings) : t.earnedAmount,
-      value: baseEarnings,
-      tone: 'positive'
-    }
-  ];
+  const breakdown = [];
 
   if (shift.tipsCash > 0) {
     breakdown.push({
@@ -276,36 +267,41 @@ const ShiftDetails = ({ shift, onEdit, onDelete, settings, t }) => {
           ? 'border-white/[0.06] bg-slate-800/50 lg:border-white/[0.05] lg:bg-[#232428]'
           : 'border-slate-200 bg-white lg:bg-white/80'
       }`}>
-        <div className="mb-2 flex items-center justify-between">
-          <span className="theme-text-primary text-sm font-bold">{t.netIncome}</span>
-          <span className="theme-income-text text-xl font-bold">{formatCurrency(netIncome, settings.currency)}</span>
+        <div className="flex items-center justify-between gap-3">
+          <span className="theme-text-primary text-sm font-bold">{incomeLabel}</span>
+          <span className="theme-income-text shrink-0 text-xl font-bold">{formatCurrency(baseEarnings, settings.currency)}</span>
         </div>
-        <div className="space-y-2">
-          {breakdown.map((item, index) => {
-            const isNegative = item.tone === 'negative';
-            const sign = isNegative ? '-' : '+';
-            const valueClass = isNegative ? 'theme-danger-text' : 'theme-income-text';
+        {breakdown.length > 0 && (
+          <div className="mt-3">
+            <div className="mb-2 text-sm font-bold theme-text-primary">{t.additional}</div>
+            <div className="space-y-2">
+              {breakdown.map((item, index) => {
+                const isNegative = item.tone === 'negative';
+                const sign = isNegative ? '-' : '+';
+                const valueClass = isNegative ? 'theme-danger-text' : 'theme-income-text';
 
-            return (
-              <div key={`${item.label}-${index}`} className="flex items-start justify-between gap-3 text-sm">
-                <div className="min-w-0">
-                  <div className="theme-text-secondary flex items-center gap-2">
-                    <span className={`font-semibold ${valueClass}`}>{sign}</span>
-                    <span>{item.label}</span>
-                  </div>
-                  {item.meta && (
-                    <div className="mt-0.5 pl-5 text-xs theme-text-muted">
-                      {item.meta}
+                return (
+                  <div key={`${item.label}-${index}`} className="flex items-start justify-between gap-3 text-sm">
+                    <div className="min-w-0">
+                      <div className="theme-text-secondary flex items-center gap-2">
+                        <span className={`font-semibold ${valueClass}`}>{sign}</span>
+                        <span>{item.label}</span>
+                      </div>
+                      {item.meta && (
+                        <div className="mt-0.5 pl-5 text-xs theme-text-muted">
+                          {item.meta}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-                <span className={`font-semibold ${valueClass}`}>
-                  {formatCurrency(item.value, settings.currency)}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+                    <span className={`font-semibold ${valueClass}`}>
+                      {formatCurrency(item.value, settings.currency)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {summaryStats.length > 0 && (
@@ -427,6 +423,10 @@ const ShiftsScreen = () => {
   }, [shifts, visibleMonthDate]);
 
   const visibleStats = useMemo(() => calculateStatistics(visibleShifts, settings), [visibleShifts, settings]);
+  const incomeLabel = visibleShifts.some(shift => getShiftPaySettings(shift, settings).workType === 'pieceWork')
+    || (visibleShifts.length === 0 && settings.workType === 'pieceWork')
+    ? t.baseEarnings
+    : t.incomeForHours;
   const weekGroups = useMemo(
     () => groupShiftsByWeek(visibleShifts, settings.language),
     [visibleShifts, settings.language]
@@ -476,9 +476,9 @@ const ShiftsScreen = () => {
             </button>
           </div>
 
-          <div className="mt-3 text-[11px] theme-text-muted">{t.netIncome}</div>
+          <div className="mt-3 text-[11px] theme-text-muted">{incomeLabel}</div>
           <div className="mt-1 text-[32px] font-bold leading-none tabular-nums theme-text-primary">
-            {formatCurrency(visibleStats.netIncome, settings.currency)}
+            {formatCurrency(visibleStats.totalEarnings, settings.currency)}
           </div>
 
           <div className="mt-2 flex items-center gap-3 text-xs theme-text-muted">
@@ -601,10 +601,10 @@ const ShiftsScreen = () => {
               </Card>
               <Card className="p-3.5">
                 <div className="mb-1 theme-text-muted text-[11px] uppercase tracking-[0.14em]">
-                  {t.netIncome}
+                  {incomeLabel}
                 </div>
                 <div className="theme-income-text text-xl font-bold">
-                  {formatCurrency(visibleStats.netIncome, settings.currency)}
+                  {formatCurrency(visibleStats.totalEarnings, settings.currency)}
                 </div>
               </Card>
             </div>
@@ -630,8 +630,11 @@ const ShiftsScreen = () => {
               <div className="space-y-4 lg:hidden">
                 {weekGroups.map((group) => {
                   const weekTotal = group.shifts.reduce((sum, shift) => (
-                    sum + calculateShiftNetIncome(shift, settings)
+                    sum + calculateShiftBaseEarnings(shift, settings)
                   ), 0);
+                  const weekIncomeLabel = group.shifts.some(shift => getShiftPaySettings(shift, settings).workType === 'pieceWork')
+                    ? t.baseEarnings
+                    : t.incomeForHours;
                   const weekMinutes = group.shifts.reduce(
                     (sum, shift) => sum + (shift.totalMinutes || 0),
                     0
@@ -644,7 +647,7 @@ const ShiftsScreen = () => {
                           {weekLabels[settings.language] || weekLabels.ru} {group.label}
                         </div>
                         <div className="shrink-0 text-right text-[11px] theme-text-muted">
-                          <div className="mb-0.5 text-[10px]">{t.netIncome}</div>
+                          <div className="mb-0.5 text-[10px]">{weekIncomeLabel}</div>
                           <span className="font-medium tabular-nums theme-text-secondary">
                             {formatTime(weekMinutes)}
                           </span>
