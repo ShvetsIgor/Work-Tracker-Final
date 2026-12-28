@@ -199,7 +199,7 @@ When shipping a new release, update the cache version in `public/sw.js` so insta
 При новом релизе обновляйте версию кэша в `public/sw.js`, чтобы пользователи PWA получили новую сборку.
 
 ```js
-const CACHE_NAME = 'shifts-v30';
+const CACHE_NAME = 'shifts-v31';
 ```
 
 ## Notes / Примечания

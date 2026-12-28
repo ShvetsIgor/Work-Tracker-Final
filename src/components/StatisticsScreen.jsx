@@ -359,8 +359,7 @@ const StatisticsScreen = () => {
                 settings={settings}
                 t={t}
                 isDark={isDark}
-                dateFrom={customFrom}
-                dateTo={customTo}
+                dateRange={activeDateRange}
                 compact
               />
             )}
@@ -812,8 +811,7 @@ const StatisticsScreen = () => {
             settings={settings} 
             t={t} 
             isDark={isDark}
-            dateFrom={customFrom}
-            dateTo={customTo}
+            dateRange={activeDateRange}
           />
           </div>
         </div>
@@ -839,7 +837,7 @@ const EXPORT_COLUMNS = [
   { id: 'orders', label: 'orders' },
 ];
 
-const ExportButton = ({ shifts, settings, t, isDark, dateFrom, dateTo, compact = false }) => {
+const ExportButton = ({ shifts, settings, t, isDark, dateRange, compact = false }) => {
   const [showModal, setShowModal] = useState(false);
   const enabledFields = getEnabledFieldsForShifts(shifts, settings.enabledFields);
   const hasPieceWorkShifts = shifts.some(shift => getShiftPaySettings(shift, settings).workType === 'pieceWork');
@@ -877,82 +875,15 @@ const ExportButton = ({ shifts, settings, t, isDark, dateFrom, dateTo, compact =
   
   const exportToExcel = async () => {
     if (shifts.length === 0) return;
-    
-    // Dynamic import of xlsx
-    const XLSX = await import('xlsx');
-    
-    // Prepare data
-    const exportFields = availableColumns.filter(column => selectedFields.includes(column.id));
-    const data = [...shifts]
-      .sort((a, b) => new Date(a.date) - new Date(b.date))
-      .map(shift => {
-        const row = {};
-        const baseEarnings = calculateShiftBaseEarnings(shift, settings);
-        const totalExpenses = calculateTotalExpenses(shift.expenses);
-        
-        exportFields.forEach(({ id: fieldId, label: labelKey }) => {
-          const label = t[labelKey] || t[fieldId] || fieldId;
-          switch (fieldId) {
-            case 'date':
-              row[label] = shift.date;
-              break;
-            case 'hours':
-              row[label] = shift.totalMinutes ? (shift.totalMinutes / 60).toFixed(2) : 0;
-              break;
-            case 'earnings':
-              row[label] = baseEarnings;
-              break;
-            case 'netIncome':
-              row[label] = calculateShiftNetIncome(shift, settings);
-              break;
-            case 'tipsCash':
-              row[label] = shift.tipsCash || 0;
-              break;
-            case 'tipsCard':
-              row[label] = calculateShiftNetTipsCard(shift, settings);
-              break;
-            case 'mileage':
-              row[label] = shift.mileage || 0;
-              break;
-            case 'expenses':
-              row[label] = totalExpenses;
-              break;
-            case 'bonus':
-              row[label] = shift.bonus || 0;
-              break;
-            case 'bonusComment':
-              row[label] = shift.bonusComment || '';
-              break;
-            case 'orders':
-              row[label] = getShiftPaySettings(shift, settings).workType === 'pieceWork'
-                ? shift.ordersCount || 0
-                : '';
-              break;
-          }
-        });
-        return row;
-      });
-    
-    // Create workbook
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(data);
-    
-    // Auto-width columns
-    const colWidths = exportFields.map(({ id, label: labelKey }) => {
-      const label = t[labelKey] || t[id] || id;
-      return { wch: Math.max(label.length + 2, 12) };
+
+    const { downloadShiftExport } = await import('@/utils/shiftExport');
+    downloadShiftExport({
+      shifts,
+      settings,
+      columns: availableColumns.filter(column => selectedFields.includes(column.id)),
+      t,
+      dateRange
     });
-    ws['!cols'] = colWidths;
-    
-    XLSX.utils.book_append_sheet(wb, ws, 'Shifts');
-    
-    // Generate filename
-    const fromStr = dateFrom || 'start';
-    const toStr = dateTo || 'end';
-    const filename = `shifts_${fromStr}_${toStr}.xlsx`;
-    
-    // Download
-    XLSX.writeFile(wb, filename);
     setShowModal(false);
   };
   
