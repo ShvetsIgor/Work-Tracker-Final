@@ -18,7 +18,7 @@ A mobile-first shift and income tracker for hourly and piece-work jobs with Fire
 - Support both hourly pay and piece-work income
 - Keep comments and extra details per shift
 - Payment rules are locked per shift: work type, rate, overtime, unpaid lunch, and card-tip deduction. Setting changes apply to new shifts.
-- The shifts screen shows work pay without tips, bonuses, or expenses. Statistics also show net income. Weekly groups and the current-week filter start on Monday.
+- The monthly summary on the shifts screen shows work pay without tips, bonuses, or expenses. Daily rows and weekly totals show net income, including tips and bonuses after expenses. Weekly groups and the current-week filter start on Monday.
 
 ### Statistics / Статистика
 - Filter by today, this week, this month, or a custom period
@@ -199,7 +199,7 @@ When shipping a new release, update the cache version in `public/sw.js` so insta
 При новом релизе обновляйте версию кэша в `public/sw.js`, чтобы пользователи PWA получили новую сборку.
 
 ```js
-const CACHE_NAME = 'shifts-v31';
+const CACHE_NAME = 'shifts-v32';
 ```
 
 ## Notes / Примечания

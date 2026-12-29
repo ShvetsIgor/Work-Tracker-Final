@@ -66,19 +66,17 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('shift screen work pay', () => {
-  it('shows saved hourly pay in the month, week and rows without adding tips or bonuses or subtracting expenses', () => {
+describe('shift screen income summaries', () => {
+  it('keeps saved hourly pay in the monthly summary and shows net income in the week and daily rows', () => {
     const { markup, text } = renderShifts([hourlyShift]);
 
-    // Saved pay is 8 * 30 = 240; current preferences would change the pay,
-    // while adding cash/card tips, bonus and expenses would make net income 380.
+    // Saved work pay: 8 * 30 = 240. Net: 240 + 50 + 80 + 30 - 20 = 380.
     expect(text).toContain(`${t.incomeForHours} ${money(240)}`);
-    expect(text).toContain(`Week 21 Dec – 27 Dec ${t.incomeForHours} 8:00 · ${money(240)}`);
-    expect(rowAmounts(markup, t.incomeForHours).length).toBeGreaterThan(0);
-    expect(rowAmounts(markup, t.incomeForHours).every(amount => amount === money(240))).toBe(true);
-    expect(text).not.toContain(money(380));
-    expect(text).not.toContain(t.netIncome);
-    expect(markup).not.toContain(`title="${t.netIncome}"`);
+    expect(text).toContain(`Week 21 Dec – 27 Dec ${t.netIncome} 8:00 · ${money(380)}`);
+    expect(rowAmounts(markup, t.netIncome).length).toBeGreaterThan(0);
+    expect(rowAmounts(markup, t.netIncome).every(amount => amount === money(380))).toBe(true);
+    expect(rowAmounts(markup, t.incomeForHours)).toEqual([]);
+    expect(text).not.toContain(`${t.incomeForHours} ${money(380)}`);
 
     // Separate recorded tips and expenses remain visible in the compact row.
     expect(text).toContain(money(130));
@@ -86,21 +84,54 @@ describe('shift screen work pay', () => {
   });
 
   it.each([
-    { name: 'piece-work', shifts: [pieceWorkShift], total: 540, hours: '3:00' },
-    { name: 'mixed', shifts: [hourlyShift, pieceWorkShift], total: 780, hours: '11:00' }
-  ])('labels $name month and week totals as work pay', ({ shifts, total, hours }) => {
+    { name: 'piece-work', shifts: [pieceWorkShift], workPay: 540, netIncome: 680, dailyNet: [680], hours: '3:00' },
+    { name: 'mixed', shifts: [hourlyShift, pieceWorkShift], workPay: 780, netIncome: 1060, dailyNet: [380, 680], hours: '11:00' }
+  ])('separates $name monthly work pay from weekly and daily net income', ({ shifts, workPay, netIncome, dailyNet, hours }) => {
     const { markup, text } = renderShifts(shifts);
 
-    expect(text).toContain(`${t.baseEarnings} ${money(total)}`);
-    expect(text).toContain(`Week 21 Dec – 27 Dec ${t.baseEarnings} ${hours} · ${money(total)}`);
-    expect(rowAmounts(markup, t.baseEarnings).length).toBeGreaterThan(0);
-    expect(rowAmounts(markup, t.baseEarnings).every(amount => amount === money(540))).toBe(true);
-    expect(text).not.toContain(money(total + shifts.length * 140));
+    expect(text).toContain(`${t.baseEarnings} ${money(workPay)}`);
+    expect(text).toContain(`Week 21 Dec – 27 Dec ${t.netIncome} ${hours} · ${money(netIncome)}`);
+    expect(new Set(rowAmounts(markup, t.netIncome))).toEqual(new Set(dailyNet.map(money)));
+    expect(rowAmounts(markup, t.baseEarnings)).toEqual([]);
+    expect(rowAmounts(markup, t.incomeForHours)).toEqual([]);
+    expect(text).not.toContain(`${t.baseEarnings} ${money(netIncome)}`);
 
     if (shifts.length === 1) {
       expect(text).not.toContain(t.incomeForHours);
-    } else {
-      expect(rowAmounts(markup, t.incomeForHours).every(amount => amount === money(240))).toBe(true);
     }
+  });
+
+  it('shows a negative daily and weekly net amount when expenses exceed earnings', () => {
+    const deficitShift = {
+      ...hourlyShift,
+      tipsCash: 0,
+      tipsCard: 0,
+      bonus: 0,
+      expenses: [{ type: 'fuel', amount: 300 }]
+    };
+    const { markup, text } = renderShifts([deficitShift]);
+
+    expect(text).toContain(`${t.incomeForHours} ${money(240)}`);
+    expect(text).toContain(`Week 21 Dec – 27 Dec ${t.netIncome} 8:00 · ${money(-60)}`);
+    expect(rowAmounts(markup, t.netIncome).length).toBeGreaterThan(0);
+    expect(rowAmounts(markup, t.netIncome).every(amount => amount === money(-60))).toBe(true);
+  });
+
+  it('aggregates net income separately for each week while retaining monthly work pay', () => {
+    const previousWeekShift = {
+      ...hourlyShift,
+      id: 'previous-week',
+      date: '2026-12-16',
+      tipsCash: 0,
+      tipsCard: 0,
+      bonus: 0,
+      expenses: []
+    };
+    const { markup, text } = renderShifts([hourlyShift, previousWeekShift]);
+
+    expect(text).toContain(`${t.incomeForHours} ${money(480)}`);
+    expect(text).toContain(`Week 21 Dec – 27 Dec ${t.netIncome} 8:00 · ${money(380)}`);
+    expect(text).toContain(`Week 14 Dec – 20 Dec ${t.netIncome} 8:00 · ${money(240)}`);
+    expect(new Set(rowAmounts(markup, t.netIncome))).toEqual(new Set([money(380), money(240)]));
   });
 });
